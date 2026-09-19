@@ -76,37 +76,44 @@ def main() -> int:
 
     _validate_evidence()
     if not arguments.check_only:
-        _run([sys.executable, "-m", "pytest"])
+        # One instrumented run, then each package threshold is checked against
+        # the coverage it already produced.
         _run(
             [
                 sys.executable,
                 "-m",
                 "pytest",
-                "tests/unit",
-                "tests/integration",
-                "tests/e2e",
-                "--cov=forge.domain",
-                "--cov-fail-under=90",
+                "--cov=forge",
+                "--cov-report=",
             ]
         )
-        _run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "tests/unit",
-                "tests/integration",
-                "tests/e2e",
-                "--cov=forge.application",
-                "--cov-fail-under=90",
-            ]
-        )
+        for package in ("forge.domain", "forge.application"):
+            _run(
+                [
+                    sys.executable,
+                    "-m",
+                    "coverage",
+                    "report",
+                    f"--include=*/{package.split('.')[-1]}/*",
+                    "--fail-under=90",
+                ]
+            )
         _run([sys.executable, "-m", "ruff", "check", "."])
         _run([sys.executable, "-m", "ruff", "format", "--check", "."])
 
+    # A structural audit checks that documents, files, and markers are where they
+    # should be. Only an executed run is evidence that anything passes.
+    label = "DOCUMENTED" if arguments.check_only else "PASS"
     for criterion, evidence in EVIDENCE.items():
-        print(f"[{criterion:02d}/18] PASS — {evidence}")
-    print("\nAutomated version-one acceptance evidence is complete.")
+        print(f"[{criterion:02d}/18] {label} — {evidence}")
+    if arguments.check_only:
+        print(
+            "\nStructural audit only: the required documents, files, and markers are "
+            "present. No test, lint, or format gate was executed, so this is not "
+            "evidence that any criterion passes. Rerun without --check-only for that."
+        )
+    else:
+        print("\nAutomated version-one acceptance gates executed and passed.")
     print("Human physical-usability review and the optional paid smoke remain separate.")
     return 0
 

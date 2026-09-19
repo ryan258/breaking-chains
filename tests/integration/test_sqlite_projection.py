@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from forge.persistence.markdown import MarkdownInvestigationRepository
-from forge.persistence.sqlite import SQLiteProjection
+from forge.persistence.sqlite import ProjectionUnavailable, SQLiteProjection
 from forge.persistence.unit_of_work import InvestigationUnitOfWork
 
 
@@ -116,6 +116,8 @@ def test_unit_of_work_keeps_new_canonical_record_when_projection_cannot_recover(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """An index that cannot even repair itself is dropped, not raised at the user."""
+
     markdown = MarkdownInvestigationRepository(tmp_path / "investigations")
     projection = SQLiteProjection(tmp_path / "forge.sqlite3")
     unit_of_work = InvestigationUnitOfWork(markdown, projection)
@@ -127,9 +129,12 @@ def test_unit_of_work_keeps_new_canonical_record_when_projection_cannot_recover(
     monkeypatch.setattr(projection, "save", fail_projection)
     monkeypatch.setattr(projection, "rebuild", fail_projection)
 
-    with pytest.raises(RuntimeError, match="simulated projection failure"):
-        unit_of_work.save(record)
+    unit_of_work.save(record)
 
+    assert markdown.load(record.id) == record
+    assert unit_of_work.projection is None
+    # Work continues with the index gone; it is rebuildable at any time.
+    unit_of_work.save(record)
     assert markdown.load(record.id) == record
 
 
@@ -251,7 +256,9 @@ def test_failed_version_one_migration_is_atomic(tmp_path: Path) -> None:
             """
         )
 
-    with pytest.raises(sqlite3.IntegrityError):
+    # A failed migration leaves the index unusable, which must degrade rather
+    # than crash: canonical records are untouched and a rebuild repairs it.
+    with pytest.raises(ProjectionUnavailable):
         SQLiteProjection(database_path)
 
     with sqlite3.connect(database_path) as connection:

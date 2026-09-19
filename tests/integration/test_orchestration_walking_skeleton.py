@@ -178,13 +178,14 @@ async def test_standard_skeptical_rejection_returns_to_evidence_review_once(
             self.calls.append(role)
             if role is ModelRole.SKEPTIC:
                 return SpecialistContribution(
-                    skeptical_challenges=(
+                    skeptical_challenges=tuple(
                         SkepticalChallenge(
-                            target_id="epi_constraint_hypothesis",
+                            target_id=hypothesis.id,
                             challenge="The causal structure is contradicted by the fixture.",
                             disposition=ChallengeDisposition.REJECT,
                             rationale="Return to the evidence before designing an action.",
-                        ),
+                        )
+                        for hypothesis in record.active_hypotheses
                     )
                 )
             return await base_runner.run(role, record)
@@ -213,6 +214,9 @@ async def test_standard_skeptical_rejection_returns_to_evidence_review_once(
     assert returned_to_evidence.record.workflow.stage is WorkflowStage.EVIDENCE_CHECKPOINT
     assert returned_to_evidence.record.skeptical_revision_cycles == 1
     assert ModelRole.EXPERIMENT_DESIGNER not in rejecting_runner.calls
+    # The rejected hypothesis is actually retired, not merely commented on.
+    assert returned_to_evidence.record.superseded_item_ids
+    assert returned_to_evidence.record.active_hypotheses == ()
 
 
 @pytest.mark.asyncio
@@ -348,16 +352,15 @@ async def test_evidence_pause_choice_stops_before_connection_work(tmp_path: Path
 
     assert paused.record.workflow.status is WorkflowStatus.PAUSED
     assert runner.calls == [ModelRole.RESEARCHER]
+    # Pausing is not approving: the question survives in the canonical record.
+    assert paused.record.pending_decision == evidence.prompt
 
     resumed = await orchestrator.resume(paused.record.id)
 
-    assert resumed.record.workflow.stage is WorkflowStage.ACTION_CHECKPOINT
-    assert runner.calls[-4:] == [
-        ModelRole.CONNECTION_FINDER,
-        ModelRole.SYNTHESIZER,
-        ModelRole.SKEPTIC,
-        ModelRole.EXPERIMENT_DESIGNER,
-    ]
+    assert resumed.record.workflow.stage is WorkflowStage.EVIDENCE_CHECKPOINT
+    assert resumed.prompt == evidence.prompt
+    # Resuming re-asks it instead of running any downstream role.
+    assert runner.calls == [ModelRole.RESEARCHER]
 
 
 @pytest.mark.asyncio

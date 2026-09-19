@@ -104,7 +104,7 @@ def record_for_approved_source(record: InvestigationRecord, source_reference):
     from forge.application.orchestrator import _decision_prompt
     from forge.domain.investigation import WorkflowStage
 
-    consent_prompt = _decision_prompt(record.id, WorkflowStage.SOURCE_CONSENT)
+    consent_prompt = _decision_prompt(record, WorkflowStage.SOURCE_CONSENT)
     approval = DecisionAttempt(prompt=consent_prompt, selection=consent_prompt.options[0])
     return record.model_copy(
         update={

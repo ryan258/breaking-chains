@@ -405,8 +405,12 @@ def test_all_repository_operations_reject_symbolic_link_records(tmp_path: Path) 
         repository.load("inv_linked_record")
     with pytest.raises(RecordFormatError, match="symbolic link"):
         repository.exists("inv_linked_record")
-    with pytest.raises(RecordFormatError, match="symbolic link"):
-        repository.list_records()
+
+    # Listing never follows it, but one rejected file must not hide the archive:
+    # it is reported as unreadable instead of aborting the whole listing.
+    records, failures = repository.list_records_with_failures()
+    assert records == ()
+    assert failures == ("inv_linked_record",)
 
     assert linked_record.is_symlink()
     assert fixture.exists()

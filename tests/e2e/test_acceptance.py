@@ -87,7 +87,10 @@ def test_acceptance_report_covers_all_eighteen_criteria() -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("PASS —") == 18
+    # A structural audit is not a passing gate, and must not claim to be one.
+    assert result.stdout.count("DOCUMENTED —") == 18
+    assert "PASS —" not in result.stdout
+    assert "Structural audit only" in result.stdout
 
 
 def test_optional_smoke_requires_ae_approval_before_loading_live_configuration(

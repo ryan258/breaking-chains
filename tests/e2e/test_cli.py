@@ -38,7 +38,7 @@ def test_quick_investigation_completes_with_single_letter_choices(
     )
 
     assert result.exit_code == 0, result.output
-    assert "completed (active)" in result.output
+    assert "Completed" in result.output
     assert "at most 8 model calls" in result.output
     match = re.search(r"inv_[a-z0-9]+", result.output)
     assert match is not None
@@ -137,6 +137,7 @@ def test_prior_investigation_can_seed_a_traceable_follow_up(cli_environment: Pat
     assert first_match is not None
     first_id = first_match.group()
 
+    # Standard depth retrieves prior conclusions; quick deliberately does not.
     follow_up = runner.invoke(
         app,
         [
@@ -144,22 +145,26 @@ def test_prior_investigation_can_seed_a_traceable_follow_up(cli_environment: Pat
             "--seed",
             "What should we test next?",
             "--mode",
-            "quick",
+            "standard",
             "--prior",
             first_id,
         ],
-        input="D\nA\nA\nA\n",
+        input="D\nA\nA\nA\nA\n",
     )
 
     assert follow_up.exit_code == 0, follow_up.output
-    follow_up_match = re.search(r"inv_[a-z0-9]+", follow_up.output)
-    assert follow_up_match is not None
-    follow_up_id = follow_up_match.group()
+    follow_up_id = re.findall(r"inv_[a-z0-9]+", follow_up.output)[-1]
+    assert follow_up_id != first_id
     record = MarkdownInvestigationRepository(cli_environment / "outputs" / "investigations").load(
         follow_up_id
     )
     assert record.prior_investigation_ids == (first_id,)
-    assert f"Prior investigation {first_id}" in record.seed
+    # The prior record's conclusions travel as referenced items, not as text
+    # glued onto the new seed.
+    assert record.prior_references
+    assert all(reference.investigation_id == first_id for reference in record.prior_references)
+    assert {reference.kind for reference in record.prior_references} >= {"hypothesis"}
+    assert first_id not in record.seed
 
 
 def test_interactive_mode_selection_uses_ae_when_flag_is_omitted(
@@ -207,7 +212,7 @@ def test_invalid_choice_repeats_the_same_question_before_continuing(
     assert result.exit_code == 0, result.output
     assert "Choose A, B, C, D, or E." in result.output
     assert result.output.count("Which focus should guide this investigation?") == 2
-    assert "completed (active)" in result.output
+    assert "Completed" in result.output
 
 
 def test_deferred_action_pauses_and_resume_reasks_the_question(
@@ -220,7 +225,7 @@ def test_deferred_action_pauses_and_resume_reasks_the_question(
     )
 
     assert started.exit_code == 0, started.output
-    assert "action_checkpoint (paused)" in started.output
+    assert "Paused at action checkpoint" in started.output
     match = re.search(r"Resume later with: forge resume (inv_[a-z0-9]+)", started.output)
     assert match is not None
 
@@ -228,7 +233,7 @@ def test_deferred_action_pauses_and_resume_reasks_the_question(
 
     assert resumed.exit_code == 0, resumed.output
     assert "What should we do with the proposed test or action?" in resumed.output
-    assert "completed (active)" in resumed.output
+    assert "Completed" in resumed.output
 
 
 def test_local_source_requires_consent_and_can_stay_local(

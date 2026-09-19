@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from forge.application.orchestrator import InvestigationOrchestrator
+from forge.domain.epistemics import ExploratoryItem, ExploratoryType
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
 from forge.gateways.fake import DeterministicSpecialistRunner
 from forge.gateways.model import ModelRole
@@ -122,9 +123,16 @@ async def test_local_continuation_uses_the_saved_live_connection_as_its_basis(
         await choose_a(initial, evidence)
 
     persisted = uow.load(focus.record.id)
+    # Rename the saved connection to an id a live run would have produced: local
+    # continuation must work from whatever the record holds, not fixed ids.
+    saved_connection = next(
+        item
+        for item in persisted.epistemic_items
+        if isinstance(item, ExploratoryItem) and item.exploratory_type is ExploratoryType.CONNECTION
+    )
     renamed_items = tuple(
         item.model_copy(update={"id": "epi_live_connection"})
-        if item.id == "epi_constraint_connection"
+        if item.id == saved_connection.id
         else item
         for item in persisted.epistemic_items
     )
@@ -147,9 +155,7 @@ async def test_local_continuation_uses_the_saved_live_connection_as_its_basis(
     resumed = await continuing.resume(persisted.id)
 
     assert resumed.record.workflow.stage is WorkflowStage.ACTION_CHECKPOINT
-    hypothesis = next(
-        item for item in resumed.record.epistemic_items if item.id == "epi_constraint_hypothesis"
-    )
+    hypothesis = resumed.record.active_hypotheses[-1]
     assert hypothesis.based_on == ("epi_live_connection",)
     assert local_runner.calls == [
         ModelRole.SYNTHESIZER,

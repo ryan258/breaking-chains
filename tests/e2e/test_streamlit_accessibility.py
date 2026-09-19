@@ -232,9 +232,9 @@ def test_ae_controls_activate_with_enter_and_space_and_expose_text_status(
     focus.focus()
     second_page.keyboard.press("Enter")
 
-    expect(second_page.locator("strong").filter(has_text="Stage:")).to_be_visible()
-    expect(second_page.locator("strong").filter(has_text="Status:")).to_be_visible()
-    expect(second_page.locator("strong").filter(has_text="Mode:")).to_be_visible()
+    expect(second_page.locator("strong").filter(has_text="Progress:")).to_be_visible()
+    expect(second_page.locator("strong").filter(has_text="Depth:")).to_be_visible()
+    expect(second_page.locator("strong").filter(has_text="Execution:")).to_be_visible()
     expect(second_page.get_by_text("Confidence:").first).to_be_attached()
 
 
@@ -265,7 +265,7 @@ def test_ae_keys_answer_the_visible_question_without_stealing_typed_text(
     page.keyboard.press("a")
     expect(page.get_by_role("button", name="A — Accept action")).to_be_visible()
     page.keyboard.press("a")
-    expect(page.locator("strong").filter(has_text="Stage:")).to_be_visible()
+    expect(page.locator("strong").filter(has_text="Progress:")).to_be_visible()
     expect(
         page.get_by_role(
             "heading",

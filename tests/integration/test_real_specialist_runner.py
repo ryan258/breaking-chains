@@ -15,7 +15,7 @@ from forge.application.specialists import LiveSpecialistRunError, LiveSpecialist
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
 from forge.gateways.model import FailureKind, ModelReceipt, ModelResult, ModelRole, ModelUsage
 from forge.persistence.markdown import MarkdownInvestigationRepository
-from forge.persistence.metadata import InvestigationRecord
+from forge.persistence.metadata import ApprovalBatch, InvestigationRecord
 from forge.persistence.sqlite import SQLiteProjection
 from forge.persistence.unit_of_work import InvestigationUnitOfWork
 
@@ -118,14 +118,57 @@ async def test_fresh_live_approval_grants_another_bounded_call_batch() -> None:
         }
     )
     exhausted = approved_record(receipts=tuple(receipt() for _ in range(6)))
+    # A fresh approval is a persisted batch that starts counting from the
+    # receipts already on record, so it grants its own ceiling and no more.
     renewed = exhausted.model_copy(
-        update={"decisions": (*exhausted.decisions, exhausted.decisions[0])}
+        update={
+            "decisions": (*exhausted.decisions, exhausted.decisions[0]),
+            "approval_batch": ApprovalBatch(
+                id="inv_live-batch-2",
+                receipts_at_start=6,
+                max_calls=6,
+                max_output_tokens_per_call=1200,
+            ),
+        }
     )
 
     contribution = await runner(gateway).run(ModelRole.RESEARCHER, renewed)
 
     assert contribution.epistemic_items[0].id == "epi_second_batch_premise"
     assert len(gateway.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_early_pause_does_not_bank_unused_calls_for_a_later_batch() -> None:
+    """A fresh two-call batch stays two calls, however little the last one used."""
+
+    gateway = RecordingGateway({})
+    partly_used = approved_record(receipts=(receipt(),)).model_copy(
+        update={
+            "approval_batch": ApprovalBatch(
+                id="inv_live-batch-2",
+                receipts_at_start=1,
+                max_calls=2,
+                max_output_tokens_per_call=1200,
+            )
+        }
+    )
+    failing = RecordingGateway({})
+
+    async def always_fail(request):
+        failing.requests.append(request)
+        return ModelResult(
+            failure_kind=FailureKind.TIMEOUT,
+            failure_message="timed out",
+            receipt=receipt(request.role),
+        )
+
+    failing.complete = always_fail
+    with pytest.raises(LiveSpecialistRunError):
+        await runner(failing).run(ModelRole.RESEARCHER, partly_used)
+
+    assert len(failing.requests) == 2
+    assert gateway.requests == []
 
 
 @pytest.mark.asyncio
@@ -499,8 +542,11 @@ async def test_quick_live_orchestration_completes_with_six_bounded_role_calls(
                 {
                     "target_id": "epi_variance_hypothesis",
                     "challenge": "Capacity provides a competing explanation.",
-                    "disposition": "revise",
-                    "rationale": "Hold capacity constant in the test.",
+                    # Retain: this is the six-role happy path. A revise verdict
+                    # would correctly retire the hypothesis and skip the test
+                    # design, which the reject case below covers instead.
+                    "disposition": "retain",
+                    "rationale": "The hypothesis survives once capacity is held constant.",
                 }
             ]
         },
@@ -560,3 +606,6 @@ async def test_quick_live_orchestration_completes_with_six_bounded_role_calls(
     assert len(completed.record.model_receipts) == 6
     assert completed.record.selected_action.procedure
     assert completed.record.selected_action.reproducibility_needs
+    # The action is bound to the hypothesis that actually survived review.
+    assert completed.record.selected_action.hypothesis_ids == ("epi_variance_hypothesis",)
+    assert completed.record.superseded_item_ids == ()

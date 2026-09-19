@@ -110,7 +110,7 @@ def test_streamlit_home_loads_the_case_archive_once_per_rerun(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls = 0
-    original = MarkdownInvestigationRepository.list_records
+    original = MarkdownInvestigationRepository.list_records_with_failures
 
     def counted_list_records(
         case_repository: MarkdownInvestigationRepository,
@@ -119,7 +119,11 @@ def test_streamlit_home_loads_the_case_archive_once_per_rerun(
         calls += 1
         return original(case_repository)
 
-    monkeypatch.setattr(MarkdownInvestigationRepository, "list_records", counted_list_records)
+    monkeypatch.setattr(
+        MarkdownInvestigationRepository,
+        "list_records_with_failures",
+        counted_list_records,
+    )
 
     at = app_test().run()
 
@@ -138,7 +142,7 @@ def test_streamlit_completes_deterministic_investigation_with_ae_controls(
     at.button(key="prepare_start").click().run()
     at.button(key="decision_A").click().run()
 
-    assert "at most 8 model calls" in at.markdown[-1].value
+    assert any("at most 8 model calls" in block.value for block in at.markdown)
     assert [button.label[0] for button in at.button if button.key.startswith("decision_")] == [
         "A",
         "B",
@@ -161,17 +165,19 @@ def test_streamlit_completes_deterministic_investigation_with_ae_controls(
     assert records[0].decisions[0].prompt.kind.value == "mode"
     assert records[0].decisions[0].selection.letter.value == "A"
     assert records[0].decisions[1].selection.letter.value == "D"
-    assert at.expander[-1].label == "View saved Markdown record"
+    assert "View saved Markdown record" in [expander.label for expander in at.expander]
     assert f"### {markdown_heading_text(seed)}" in [markdown.value for markdown in at.markdown]
     assert at.code[-1].value.startswith("# Investigation: Why does the **kettle** whistle for $5?")
+    # The label says whether a format is a full archive or a shareable report,
+    # so nobody hands over local paths without meaning to.
     assert at.selectbox(key="export_format").options == [
-        "Markdown",
-        "HTML",
-        "HTML for kids",
-        "Plain text",
+        "Markdown (full archive)",
+        "HTML report (shareable)",
+        "HTML for kids (shareable)",
+        "Plain text (full archive)",
     ]
-    at.selectbox(key="export_format").select("HTML for kids").run()
-    assert at.selectbox(key="export_format").value == "HTML for kids"
+    at.selectbox(key="export_format").select("HTML for kids (shareable)").run()
+    assert at.selectbox(key="export_format").value == "HTML for kids (shareable)"
     assert not at.exception
 
 
@@ -210,10 +216,20 @@ def test_paused_investigation_can_continue_locally_without_model_calls(
     record = MarkdownInvestigationRepository(
         streamlit_environment / "outputs/investigations"
     ).list_records()[0]
-    assert record.workflow.stage is WorkflowStage.ACTION_CHECKPOINT
+    # Pausing at evidence review preserved that question, so continuing locally
+    # re-asks it rather than running the rest of the workflow unreviewed.
+    assert record.workflow.stage is WorkflowStage.EVIDENCE_CHECKPOINT
     assert record.workflow.status.value == "active"
     assert len(record.model_receipts) == 0
-    assert at.button(key="decision_A").label == "A — Accept action"
+    assert at.button(key="decision_A").label == "A — Accept"
+
+    at.button(key="decision_A").click().run()
+
+    finished = MarkdownInvestigationRepository(
+        streamlit_environment / "outputs/investigations"
+    ).list_records()[0]
+    assert finished.workflow.stage is WorkflowStage.ACTION_CHECKPOINT
+    assert len(finished.model_receipts) == 0
 
 
 def test_saved_records_filter_matches_seed_and_hides_misses(
@@ -281,7 +297,8 @@ def test_saved_cli_record_is_available_to_resume_in_streamlit(
     resumed = MarkdownInvestigationRepository(
         streamlit_environment / "outputs" / "investigations"
     ).list_records()[0]
-    assert resumed.workflow.stage.value == "action_checkpoint"
+    # The CLI run paused at evidence review; resuming re-opens that question.
+    assert resumed.workflow.stage.value == "evidence_checkpoint"
     assert resumed.workflow.status.value == "active"
 
 
@@ -306,7 +323,8 @@ def test_streamlit_record_is_available_to_resume_in_cli(
     paused = repository.list_records()[0]
     assert paused.workflow.status.value == "paused"
 
-    resumed = CliRunner().invoke(app, ["resume", paused.id], input="A\nA\n")
+    # Resuming re-asks the preserved evidence question before the action one.
+    resumed = CliRunner().invoke(app, ["resume", paused.id], input="A\nA\nA\n")
 
     assert resumed.exit_code == 0, resumed.output
     assert repository.load(paused.id).workflow.stage.value == "completed"
@@ -345,7 +363,7 @@ def test_live_saved_record_requires_fresh_ae_confirmation_without_exposing_secre
     at.selectbox(key="saved_record").select(saved_option)
     at.button(key="resume_saved").click().run()
 
-    assert "Continue a live Quick investigation" in at.markdown[-1].value
+    assert any("Continue a live Quick investigation" in block.value for block in at.markdown)
     assert at.button(key="decision_A").label == "A — Approve live execution"
     assert "test-key-never-used" not in str(at.session_state)
 
@@ -476,7 +494,7 @@ def test_recovery_screen_shows_quarantined_model_output_without_trusting_it(
     at.button(key="decision_A").click().run()
 
     assert any("quarantined" in item.value.lower() for item in at.markdown)
-    assert "quarantined" in at.markdown[-1].value.lower()
+    assert any("quarantined" in block.value.lower() for block in at.markdown)
     assert any(item.value == "<b>model output, not HTML</b>" for item in at.code)
     assert not at.exception
 

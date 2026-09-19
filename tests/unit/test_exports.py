@@ -52,12 +52,15 @@ def test_html_export_is_a_safe_standalone_document(record: InvestigationRecord) 
     assert "<script>alert('no')</script>" not in text
     assert "<img src=x onerror=alert(1)>" not in text
     assert "Compare &lt;img src=x onerror=alert(1)&gt; formats" in text
-    assert "Machine-readable record" in text
     assert '<header class="report-cover">' in text
     assert '<section class="executive-summary"' in text
     assert '<section class="report-section" id="analysis"' in text
-    assert '<section class="canonical-appendix"' in text
     assert "@page" in text
+    # A shareable report carries no raw canonical record and no local paths.
+    assert not ExportFormat.HTML.includes_local_metadata
+    assert "Machine-readable record" not in text
+    assert '<section class="canonical-appendix"' not in text
+    assert "forge-record:begin" not in text
     assert "break-inside: avoid" in text
     assert "<details" not in text
     metadata_css = text.split(".report-metadata {", maxsplit=1)[1].split("}", maxsplit=1)[0]
@@ -79,7 +82,12 @@ def test_kids_html_export_is_a_safe_playful_document(record: InvestigationRecord
     assert "The clue board" in text
     assert "Nothing pinned here yet." in text
     assert "Which format is easiest to share?" in text
-    assert "For grown-ups: the whole case file" in text
+    assert "For grown-ups" in text
+    # No canonical record, and no claim that this page can be pasted back in.
+    assert not ExportFormat.KIDS_HTML.includes_local_metadata
+    assert "forge-record:begin" not in text
+    assert "pasted back into the Forge" not in text
+    assert "cannot be pasted back in" in text
     assert "No experiment picked yet" in text
     assert "@page" in text
     assert "<details" not in text
@@ -134,7 +142,13 @@ def test_kids_html_export_renders_populated_records_in_kid_language() -> None:
     assert "Pretty sure" in text
     assert "Just guessing" in text
     assert "Where it came from:</strong> Kitchen notebook" in text
-    assert "Changed a bit" in text
+    # A recommendation to revise is reported as a recommendation, and the record
+    # says plainly that the rework has not happened.
+    assert "Needs a change" in text
+    assert "Changed a bit" not in text
+    assert "We have not fixed this one yet." in text
+    # Confidence and evidence type stay separate.
+    assert "Direct Observation" in text
     assert "When to stop" in text
     assert "grown-up nearby" in text
     assert "Nothing pinned here yet." in text  # claims and guesses stay empty
