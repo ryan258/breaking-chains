@@ -97,7 +97,7 @@ FORGE_LOG_DIR=./logs
 FORGE_QUICK_MAX_CALLS=8
 FORGE_STANDARD_MAX_CALLS=10
 FORGE_DEEP_MAX_CALLS=24
-FORGE_QUICK_MAX_OUTPUT_TOKENS_PER_CALL=1200
+FORGE_QUICK_MAX_OUTPUT_TOKENS_PER_CALL=2400
 FORGE_STANDARD_MAX_OUTPUT_TOKENS_PER_CALL=2400
 FORGE_DEEP_MAX_OUTPUT_TOKENS_PER_CALL=4800
 ```
@@ -201,9 +201,15 @@ The orchestrator and specialist boundary are asynchronous so provider calls do n
 
 | Mode | Intended use | Behavior |
 | --- | --- | --- |
-| Quick | Triage or early exploration | One pass per required role, smallest configured output limit, at most three candidate connections and hypotheses |
-| Standard | Default investigation | Full workflow, moderate alternatives, one skeptical revision cycle |
-| Deep | High-value or difficult questions | Broader prior-work retrieval, multiple independent candidate sets, up to three skeptical revision cycles |
+| Quick | Triage or early exploration | 8 calls, 2,400 output tokens per call, 2 requested candidates and 1 alternative, no revision cycle, no prior-work retrieval |
+| Standard | Default investigation | 10 calls, 2,400 output tokens per call, 3 candidates and 2 alternatives, 1 revision cycle, prior-work retrieval |
+| Deep | High-value or difficult questions | 24 calls, 4,800 output tokens per call, 5 candidates and 3 alternatives, up to 3 revision cycles, prior-work retrieval |
+
+Candidate counts are requested of the model in the role context; call, token, and
+revision limits are enforced by the application. Prior-work retrieval carries the
+selected prior record's focus, surviving hypotheses, and selected action forward
+as explicit references. See [the capability matrix](./capabilities.md) for what
+is implemented today.
 
 Exact call limits and per-call maximum output tokens live in configuration with tested defaults. The orchestrator must enforce both. The interface must show the selected mode before work begins.
 

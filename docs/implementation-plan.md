@@ -2,7 +2,12 @@
 
 ## Status
 
-Approved living Phase 2 implementation plan derived from the [technical specification](./spec.md). Tasks 1-9 are implemented; later tasks remain incomplete unless their acceptance criteria and verification are checked below.
+Approved living Phase 2 implementation plan derived from the [technical specification](./spec.md).
+
+**Read [the capability matrix](./capabilities.md) first.** It is the current statement of what
+works; this plan is the record of how the work was sequenced. A checked box below means that
+task's acceptance criteria were met when it was checked, not that the surrounding prose is
+still accurate. Where the two disagree, the capability matrix wins.
 
 ## Overview
 
@@ -74,7 +79,7 @@ The graph is intentionally foundation-heavy only until Task 6. Tasks 7 onward ar
 **Acceptance criteria:**
 
 - [x] Settings validate every required role model, data path, and OpenRouter credential while redacting secrets.
-- [x] Depth defaults are exactly 6/10/24 calls and 1200/2400/4800 maximum output tokens per call for Quick/Standard/Deep.
+- [x] Depth defaults are exactly 8/10/24 calls and 2400/2400/4800 maximum output tokens per call for Quick/Standard/Deep.
 - [x] Missing or invalid settings are reported together, and `.env.example` contains placeholders but no credential.
 
 **Verification:**
@@ -654,4 +659,4 @@ remains a human acceptance item.
 
 ## Open Questions
 
-None are blocking plan approval. Model identifiers remain user-configured in `.env`; Task 1B must use the approved 6/10/24 call limits and 1200/2400/4800 per-call output-token limits.
+None are blocking plan approval. Model identifiers remain user-configured in `.env`; Task 1B uses the approved 8/10/24 call limits and 2400/2400/4800 per-call output-token limits.

@@ -5,9 +5,22 @@ premises and typed evidence. It uses A-E decisions in both the terminal and Stre
 human-readable Markdown record as the source of truth, and treats SQLite as a rebuildable search
 index. General web search is intentionally absent.
 
+**What it does today is listed in [the capability matrix](docs/capabilities.md).** Read that
+before relying on any claim in the specification, plan, or demo catalogues.
+
+Two things worth knowing up front:
+
+- **Preview mode is synthetic.** Answering **D** at the live gate runs local stand-in
+  specialists that produce one fixed generic chain regardless of the seed. It proves the
+  workflow, not the reasoning, and every preview record and export says so on its face.
+- **A model's evidence is unverified by default.** Forge marks an evidence item as anchored
+  only when it matches a supplied source by path and content hash. Everything else stays
+  `unverified`, including well-formed measurements the model asserts.
+
 ## Quick start
 
-Requirements: Python 3.12 or newer and [`uv`](https://docs.astral.sh/uv/).
+Requirements: Python 3.12 or newer, [`uv`](https://docs.astral.sh/uv/), and macOS or Linux.
+Windows is not supported: cross-process investigation locking uses `fcntl`.
 
 ```bash
 uv sync
@@ -53,8 +66,8 @@ The checked-in Streamlit configuration binds to `127.0.0.1`, enables XSRF protec
 uploads to 1 MB. Do not expose this version-one interface on a LAN or public host: it deliberately
 has no authentication, deployment, or multi-user behavior.
 
-Saved investigations can be downloaded from Streamlit as Markdown, HTML, or plain text. Markdown
-remains the canonical local record used for resume and index rebuild; HTML and text downloads are
+Saved investigations can be downloaded from Streamlit as Markdown, HTML, HTML for kids, or plain text. Markdown
+remains the canonical local record used for resume and index rebuild; HTML, HTML for kids, and text downloads are
 derived exports for reading and sharing.
 
 ## Live execution and cost bounds
@@ -137,6 +150,22 @@ Do not run the optional smoke command until `.env` contains the intended credent
 
 Both interfaces call the same application orchestrator. The orchestrator owns stage transitions,
 budgets, skeptical revision loops, consent, and recovery. Role modules own versioned structured
-prompt contracts. Markdown is canonical; SQLite is only a projection. See [the specification](docs/spec.md),
-[implementation plan](docs/implementation-plan.md), and
+prompt contracts. Markdown is canonical; SQLite is only a projection. See
+[the capability matrix](docs/capabilities.md) for current behaviour, [the roadmap](roadmap.md) for upcoming milestones, and
+[the specification](docs/spec.md), [implementation plan](docs/implementation-plan.md), and
 [acceptance evidence](docs/acceptance-checklist.md) for the rationale and detailed contracts.
+
+## Records and exports
+
+Only the final machine-readable JSON block of a `.md` record is read back. Editing the prose
+above it changes nothing and is overwritten on the next save.
+
+Exports come in two kinds, and the download control says which is which:
+
+| Format | Contents |
+| --- | --- |
+| Markdown, plain text | Full portable archive: local file paths, decision history, receipt paths |
+| HTML, HTML for kids | Shareable report: no local paths, no receipts, no raw canonical record |
+
+Neither HTML report can be imported back into Forge. Keep the Markdown archive for that.
+There is no PDF export; the HTML report carries print CSS instead.

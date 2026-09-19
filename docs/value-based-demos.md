@@ -7,9 +7,41 @@ Each demo below has four parts: **Why** (the value it proves), **Idea** (what yo
 Two notes that apply everywhere:
 
 - **Zero-cost mode.** At the live-execution gate, pressing **D — Use deterministic preview** runs the entire workflow with local fake specialists and makes no provider calls. Any demo here can be run for free this way; entries only require a live run when the live behavior *is* the point.
-- **Bounded cost.** Live runs never exceed the depth ceilings: Quick = 8 calls × 1,200 output tokens/call, Standard = 10 × 2,400, Deep = 24 × 4,800. The gate shows these numbers before anything starts.
+- **Bounded cost.** Live runs never exceed the depth ceilings: Quick = 8 calls × 2,400 output tokens/call, Standard = 10 × 2,400, Deep = 24 × 4,800. The gate shows these numbers before anything starts, and the approval you answer freezes them.
 
 ---
+
+## How to read every "Result" line below
+
+These demos are written as instructions plus an intended outcome. Before relying on
+one, place it in one of these four classes. Nothing here is a measured transcript.
+
+| Class | What it means | How to tell |
+| --- | --- | --- |
+| **Executable preview** | Runs today with no provider call and no setup | Uses only `--seed` and answers **D** at the live gate |
+| **Tested fixture** | Reads a record that ships with the test suite | Names `inv_mass_question`; see the caveat below |
+| **Optional live scenario** | Needs a configured API key and real spend | Answers **A** at the live gate |
+| **Intended outcome** | Describes what a good live run *should* produce | Any **Result** naming a domain-specific finding, experiment, or number |
+
+Three corrections that apply to every entry:
+
+1. **Deterministic preview output does not depend on your seed.** The local synthetic
+   specialists produce one fixed generic chain about binding constraints, plus a generic
+   comparison experiment, whatever the question. Every **Result** below that names a
+   subject-specific finding, an experiment with particular equipment, or a specific number
+   is an *intended outcome for a live run*, not something preview mode produces. Preview
+   output is labelled as synthetic in the record and in every export.
+2. **`inv_mass_question` is a test fixture, not an installed record.** It lives in
+   `tests/fixtures/` and does not exist in a fresh `outputs/investigations/`. Copy it there
+   first, or run the demo against a record you created.
+3. **A live run's content is not guaranteed.** Model output varies by model, by run, and by
+   configuration. Forge enforces structure, budgets, consent, and traceability — not a
+   particular conclusion.
+
+See [the capability matrix](./capabilities.md) for what the application does today.
+
+---
+
 
 ## 1. First contact & setup
 
@@ -20,7 +52,7 @@ Two notes that apply everywhere:
 1. `uv sync`
 2. `cp .env.example .env`
 3. `uv run forge config-check`
-**Result:** `Configuration OK.` — the full config loads, no secret required, no network touched.
+**Result:** A confirmation that configuration is structurally valid, followed by an explicit list of what was *not* checked (whether the key is accepted, whether each model exists, whether it supports structured output). No secret required, no network touched.
 
 ### 2. Run your first complete investigation for free
 **Why:** The fastest way to understand Forge is to watch a whole reasoning chain happen.

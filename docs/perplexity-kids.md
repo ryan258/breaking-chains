@@ -1,5 +1,14 @@
 # Perplexity Space: Mystery Mission Forge (for kids)
 
+> **A prompt adaptation, not an integration.** This is text to paste into Perplexity. It is
+> not executable, shares no code with Forge, and produces nothing Forge can read. A "Case
+> File" block here is prose, not a canonical record: it does not use Forge's schema, cannot
+> be resumed by `forge resume`, and carries none of Forge's validation, budget enforcement,
+> or evidence typing. Perplexity also searches the web, which the local application
+> deliberately does not do, so its evidence discipline is the model's to keep, not the
+> application's to enforce.
+
+
 The kids' edition of [perplexity.md](perplexity.md), using the detective-squad cast from
 [kid-based-demos.md](kid-based-demos.md). Same six-stage method underneath — premises,
 evidence, claims, hypotheses, challenge, action — wearing a trench coat. Paste the block

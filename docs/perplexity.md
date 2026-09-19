@@ -1,5 +1,14 @@
 # Perplexity Space: First-Principles Forge
 
+> **A prompt adaptation, not an integration.** This is text to paste into Perplexity. It is
+> not executable, shares no code with Forge, and produces nothing Forge can read. A "Case
+> File" block here is prose, not a canonical record: it does not use Forge's schema, cannot
+> be resumed by `forge resume`, and carries none of Forge's validation, budget enforcement,
+> or evidence typing. Perplexity also searches the web, which the local application
+> deliberately does not do, so its evidence discipline is the model's to keep, not the
+> application's to enforce.
+
+
 Paste the block below into a Space's **Custom Instructions** (kept under Perplexity's
 ~1,500-character limit). One deliberate adaptation: the local app excludes general web
 search, but search is Perplexity's core capability — so here it is harnessed instead,

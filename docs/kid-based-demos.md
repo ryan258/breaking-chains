@@ -15,6 +15,29 @@ Your finished mysteries are saved as **case files** in `outputs/investigations/`
 
 ---
 
+## For the grown-up who set this up
+
+Read this before promising a child a specific result.
+
+**Practice mode always produces the same case, whatever the seed.** The local synthetic
+specialists write one fixed generic chain about "binding constraints" and one generic
+comparison experiment, no matter what question is typed. The **Result** line in every
+mission below describes what a *live* run with a real model would ideally produce. It is an
+intended outcome, not what practice mode prints. Every practice-mode record and export is
+labelled as synthetic on its face.
+
+**A live run's content is not guaranteed either.** Model output varies by model and by run.
+Forge enforces structure, budgets, consent, and traceability — not a particular answer.
+
+**This is an education-styled presentation, not a validated child-safety product.** Model
+output is not filtered for age-appropriateness. An adult should read a case file before a
+child does, and should be present for any experiment. See
+[the capability matrix](./capabilities.md) for what the application actually does.
+
+---
+
+---
+
 ## 1. First Missions: Learning the Machine
 
 ### 1. Wake up the mystery machine
@@ -22,7 +45,7 @@ Your finished mysteries are saved as **case files** in `outputs/investigations/`
 **Idea:** Make sure the machine is alive and ready.
 **Steps:**
 1. Type: `uv run forge config-check`
-**Result:** The machine answers `Configuration OK.` — gear check complete. You didn't spend anything or touch the internet.
+**Result:** The machine says the setup looks structurally fine, and also lists what it could not check without going online. Gear check complete. You didn't spend anything or touch the internet.
 
 ### 2. Solve your very first mystery
 **Why:** The fastest way to learn the machine is to ride it once, start to finish.
@@ -31,7 +54,7 @@ Your finished mysteries are saved as **case files** in `outputs/investigations/`
 1. Type: `uv run forge investigate --seed "Why does my shadow change size during the day?"`
 2. Press **A** for a Quick mission, then **D** for practice mode.
 3. Answer every question the machine asks with one letter (the one marked "recommended" is always a safe pick).
-**Result:** Your first complete case file appears in `outputs/investigations/` — facts, clues, ideas, a "Prove It!" challenge, and a real experiment you could do with a meter stick and chalk.
+**Result:** Your first complete case file appears in `outputs/investigations/` — premises, clues, ideas, a "Prove It!" challenge, and a proposed experiment. In practice mode that experiment is the generic comparison test, not a shadow-and-chalk one; a meter stick and chalk is what a live run *should* suggest for this question.
 
 ### 3. Read your case file like a real report
 **Why:** Detectives don't just solve cases — they write them up.

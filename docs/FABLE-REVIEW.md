@@ -1,5 +1,9 @@
 # Fable Review — First-Principles Forge
 
+> **Historical document.** This review was written on 2026-07-17 and is kept as a record of
+> what was found then. Its follow-ups are closed. Do not read it as a current statement of
+> behaviour; see [the capability matrix](./capabilities.md) for that.
+
 Reviewed 2026-07-17 at commit `b72ed22`. Scope: all of `src/`, `scripts/`, `tests/`, config, and build metadata. Baseline: 117 tests pass, `ruff check` clean.
 
 > **Status update, 2026-07-17 (release pass):** Findings 1-4 are fixed, including live depth-budget enforcement and A-E recovery. The shared-text and environment-name simplifications are complete. CLI and Streamlit adapters, README/operator guidance, deterministic acceptance reporting, browser accessibility checks, and CI are now built. A subsequent whole-project audit also closed dangling local epistemic references, compound secret-key redaction, declined-consent isolation, and the source-consent prompt copy. The remaining review follow-ups are the smoke-script private-write helper and lock backoff optimization; neither blocks version-one acceptance.
