@@ -68,6 +68,9 @@ class ModelUsage(BaseModel):
     completion_tokens: NonNegativeInt = 0
     total_tokens: NonNegativeInt = 0
     cost: NonNegativeFloat | None = None
+    # A request that timed out may still have run and billed remotely. Zero is a
+    # measurement; this flag keeps unknown spend from reading as free.
+    is_known: bool = True
 
 
 class ModelReceipt(BaseModel):
@@ -75,12 +78,16 @@ class ModelReceipt(BaseModel):
 
     role: ModelRole
     model: str
+    call_id: CallId | None = None
     started_at: datetime
     finished_at: datetime
     duration_ms: NonNegativeInt
     attempts: NonNegativeInt
     usage: ModelUsage
     prompt_contract_version: str
+    # Reproducibility: which exact schema and application version produced this.
+    output_schema_sha256: str | None = None
+    app_version: str | None = None
     artifact_path: Path
 
     @field_validator("started_at", "finished_at")

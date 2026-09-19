@@ -5,9 +5,13 @@ from dataclasses import replace
 
 from pydantic import ValidationError
 
-from forge.application.budgets import BudgetExceeded, BudgetPolicy
-from forge.application.decisions import ChoiceLetter, DecisionKind
-from forge.application.orchestrator import SpecialistContribution, SpecialistExecutionError
+from forge.application.budgets import BudgetExceeded, BudgetPolicy, DepthBudget
+from forge.application.decisions import DecisionKind
+from forge.application.orchestrator import (
+    SpecialistContribution,
+    SpecialistExecutionError,
+    decision_revision,
+)
 from forge.domain.identifiers import new_call_id
 from forge.gateways.model import FailureKind, ModelGateway, ModelReceipt, ModelRole
 from forge.persistence.metadata import ActionProposal, InvestigationRecord
@@ -17,6 +21,17 @@ from forge.roles.lead import build_lead_request, parse_lead_output
 from forge.roles.researcher import build_researcher_request, parse_researcher_output
 from forge.roles.skeptic import build_skeptic_request, parse_skeptic_output
 from forge.roles.synthesizer import build_synthesizer_request, parse_synthesizer_output
+
+# Failures where the same request can plausibly succeed on a second attempt.
+_RETRYABLE_FAILURES = frozenset(
+    {
+        FailureKind.TIMEOUT,
+        FailureKind.RATE_LIMIT,
+        FailureKind.NETWORK,
+        FailureKind.PROVIDER_ERROR,
+        FailureKind.MALFORMED_OUTPUT,
+    }
+)
 
 
 class LiveSpecialistRunError(SpecialistExecutionError):
@@ -62,18 +77,7 @@ class LiveSpecialistRunner:
     ) -> SpecialistContribution:
         if not record.live_execution_approved:
             raise PermissionError("live model execution is not approved for this investigation")
-        budget = self._budgets.for_depth(record.workflow.depth)
-        approved_batches = sum(
-            1
-            for decision in record.decisions
-            if decision.prompt.kind is DecisionKind.LIVE_CONFIRMATION
-            and decision.selection is not None
-            and decision.selection.letter is ChoiceLetter.A
-        )
-        calls_used_in_current_batch = max(
-            0,
-            len(record.model_receipts) - budget.max_calls * (approved_batches - 1),
-        )
+        budget, calls_used_in_current_batch = self._batch_allowance(record)
         # One silent retry per stage: a single flaky call should not cost the
         # user a recovery question, but every attempt stays budgeted on record.
         last_error: LiveSpecialistRunError | None = None
@@ -103,7 +107,10 @@ class LiveSpecialistRunner:
                     receipt=result.receipt,
                     prior_receipts=failed_receipts,
                 )
-                if result.failure_kind is FailureKind.INVALID_REQUEST:
+                if result.failure_kind not in _RETRYABLE_FAILURES:
+                    # Cancellation, an invalid request, and an auth or config
+                    # rejection all fail again identically; retrying one only
+                    # spends another call the user did not ask for.
                     raise last_error
                 failed_receipts = (*failed_receipts, result.receipt)
                 continue
@@ -128,6 +135,23 @@ class LiveSpecialistRunner:
             return contribution
         assert last_error is not None
         raise last_error
+
+    def _batch_allowance(self, record: InvestigationRecord) -> tuple[DepthBudget, int]:
+        """Return this batch's immutable limits and the calls it has already spent.
+
+        The approval the user answered named specific limits and started from the
+        receipts already on record, so pausing early cannot bank unused calls and
+        editing configuration afterwards cannot re-price an approval.
+        """
+
+        batch = record.approval_batch
+        if batch is None:
+            return self._budgets.for_depth(record.workflow.depth), len(record.model_receipts)
+        budget = DepthBudget(
+            max_calls=batch.max_calls,
+            max_output_tokens_per_call=batch.max_output_tokens_per_call,
+        )
+        return budget, max(0, len(record.model_receipts) - batch.receipts_at_start)
 
     def _build_request(
         self,
@@ -162,7 +186,11 @@ class LiveSpecialistRunner:
         receipts = (receipt,)
         if role is ModelRole.LEAD:
             return SpecialistContribution(
-                decision_prompt=parse_lead_output(output, investigation_id=record.id),
+                decision_prompt=parse_lead_output(
+                    output,
+                    investigation_id=record.id,
+                    revision=decision_revision(record, DecisionKind.FOCUS_CHECKPOINT),
+                ),
                 model_receipts=receipts,
             )
         if role is ModelRole.RESEARCHER:

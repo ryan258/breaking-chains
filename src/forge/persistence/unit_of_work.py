@@ -11,7 +11,7 @@ class InvestigationUnitOfWork:
     def __init__(
         self,
         markdown: MarkdownInvestigationRepository,
-        projection: SQLiteProjection,
+        projection: SQLiteProjection | None,
     ) -> None:
         self.markdown = markdown
         self.projection = projection
@@ -20,12 +20,19 @@ class InvestigationUnitOfWork:
         """Persist canonical Markdown, then refresh the disposable projection."""
 
         self.markdown.save(record)
+        if self.projection is None:
+            return
         try:
             self.projection.save(record)
         except Exception:
             # The projection is derived data: never sacrifice the canonical
             # record to keep it in lockstep. Restore it from Markdown instead.
-            self.projection.rebuild(self.markdown.list_records())
+            try:
+                self.projection.rebuild(self.markdown.list_records())
+            except Exception:
+                # Even the repair failed. Drop the index and keep working; it is
+                # rebuildable from the canonical records at any time.
+                self.projection = None
 
     def load(self, investigation_id: str) -> InvestigationRecord:
         """Load canonical working state for orchestration or resumption."""

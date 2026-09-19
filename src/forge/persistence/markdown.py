@@ -4,6 +4,7 @@ import html
 import os
 import tempfile
 from collections.abc import Iterable
+from enum import StrEnum
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -12,13 +13,99 @@ from forge.domain.epistemics import (
     DerivedClaim,
     EpistemicItem,
     Evidence,
+    EvidenceVerification,
     ExploratoryItem,
     ExploratoryType,
     Premise,
     group_epistemic_items,
 )
 from forge.domain.identifiers import InvestigationId
-from forge.persistence.metadata import ChallengeDisposition, InvestigationRecord
+from forge.domain.investigation import WorkflowStage, WorkflowStatus
+from forge.persistence.metadata import (
+    ChallengeDisposition,
+    ExecutionMode,
+    InvestigationRecord,
+)
+
+VERIFICATION_LABELS = {
+    EvidenceVerification.UNVERIFIED: "unverified (model-asserted, not checked)",
+    EvidenceVerification.SOURCE_ANCHORED: "anchored to a supplied source",
+    EvidenceVerification.USER_ATTESTED: "attested by the user",
+}
+
+
+class RevisionState(StrEnum):
+    """How far a retirement has actually progressed toward a replacement."""
+
+    NONE = "none"
+    ABANDONED = "retired without rework"
+    PENDING = "revision pending"
+    SYNTHESIZED = "replacement synthesized, not yet reviewed"
+    REVIEWED = "replacement reviewed"
+
+
+def replacement_state(record: InvestigationRecord, retired_item_id: str) -> RevisionState:
+    """Report what one retirement achieved, not what it was meant to achieve.
+
+    Replacement is established by lineage: only a hypothesis synthesized *after*
+    the retirement can be its replacement. A hypothesis that survived the very
+    same review is an original that stood, and counting it here would credit the
+    record with rework it never did.
+    """
+
+    cycle = next(
+        (
+            candidate
+            for candidate in record.revision_cycles
+            if retired_item_id in candidate.retired_item_ids
+        ),
+        None,
+    )
+    if cycle is None:
+        return RevisionState.NONE
+    if not cycle.reworked:
+        # The depth had no revision allowance left, so nothing will replace it.
+        return RevisionState.ABANDONED
+    superseded = set(record.superseded_item_ids)
+    replacements = [
+        item
+        for item in record.epistemic_items[cycle.items_before :]
+        if isinstance(item, ExploratoryItem)
+        and item.exploratory_type is ExploratoryType.HYPOTHESIS
+        and item.id not in superseded
+    ]
+    if not replacements:
+        return RevisionState.PENDING
+    reviewed = {challenge.target_id for challenge in record.skeptical_challenges}
+    if all(replacement.id in reviewed for replacement in replacements):
+        return RevisionState.REVIEWED
+    return RevisionState.SYNTHESIZED
+
+
+# Least-advanced first: an aggregate must not report the best case.
+_REVISION_ORDER = (
+    RevisionState.ABANDONED,
+    RevisionState.PENDING,
+    RevisionState.SYNTHESIZED,
+    RevisionState.REVIEWED,
+)
+
+
+def revision_state(record: InvestigationRecord) -> RevisionState:
+    """Summarize every retirement by its least advanced outcome."""
+
+    states = [replacement_state(record, item_id) for item_id in record.superseded_item_ids]
+    states = [state for state in states if state is not RevisionState.NONE]
+    if not states:
+        return RevisionState.NONE
+    return min(states, key=_REVISION_ORDER.index)
+
+
+CHALLENGE_LABELS = {
+    ChallengeDisposition.RETAIN: "Retained",
+    ChallengeDisposition.REVISE: "Revision requested",
+    ChallengeDisposition.REJECT: "Rejected by the reviewer",
+}
 
 _METADATA_HEADER = "<!-- forge-record:begin v1 -->\n```json\n"
 _METADATA_FOOTER = "\n```\n<!-- forge-record:end -->\n"
@@ -99,16 +186,32 @@ class MarkdownInvestigationRepository:
         return target.is_file()
 
     def list_records(self) -> tuple[InvestigationRecord, ...]:
-        """Load every canonical record in deterministic identifier order."""
+        """Load every readable canonical record in deterministic identifier order.
+
+        One malformed file used to abort the whole listing, taking every healthy
+        record with it. Unreadable files are reported separately instead.
+        """
+
+        records, _ = self.list_records_with_failures()
+        return records
+
+    def list_records_with_failures(
+        self,
+    ) -> tuple[tuple[InvestigationRecord, ...], tuple[str, ...]]:
+        """Return readable records plus the identifiers that could not be read."""
 
         if not self.root.exists():
-            return ()
+            return (), ()
         records = []
+        failures = []
         for path in sorted(self.root.glob("inv_*.md")):
-            if path.is_symlink():
-                raise RecordFormatError("canonical record cannot be a symbolic link")
-            records.append(self.load(path.stem))
-        return tuple(records)
+            try:
+                if path.is_symlink():
+                    raise RecordFormatError("canonical record cannot be a symbolic link")
+                records.append(self.load(path.stem))
+            except (RecordFormatError, OSError):
+                failures.append(path.stem)
+        return tuple(records), tuple(failures)
 
     def _target(self, investigation_id: str) -> Path:
         try:
@@ -118,30 +221,55 @@ class MarkdownInvestigationRepository:
         return self.root / f"{safe_id}.md"
 
 
+def progress_summary(record: InvestigationRecord) -> str:
+    """State plainly where this investigation actually stands."""
+
+    if record.workflow.stage is WorkflowStage.COMPLETED:
+        return "Completed"
+    if record.workflow.status is WorkflowStatus.PAUSED:
+        return f"Paused at {record.workflow.stage.value.replace('_', ' ')}"
+    return f"In progress at {record.workflow.stage.value.replace('_', ' ')}"
+
+
 def key_findings(record: InvestigationRecord) -> tuple[str, ...]:
     """Summarize what this investigation concluded, in plain unescaped text."""
 
-    hypotheses = [
-        item
-        for item in record.epistemic_items
-        if isinstance(item, ExploratoryItem) and item.exploratory_type is ExploratoryType.HYPOTHESIS
-    ]
     lines: list[str] = []
+    if record.execution_mode is ExecutionMode.PREVIEW and record.epistemic_items:
+        lines.append(
+            "Preview run: the content below was produced by local synthetic specialists, "
+            "not by a model, and is not a finding."
+        )
     if record.selected_focus:
         lines.append(f"Focus: {record.selected_focus}")
     lines.extend(
         f"Hypothesis ({item.uncertainty.level.value} confidence): {item.statement}"
-        for item in hypotheses[-3:]
+        for item in record.active_hypotheses[-3:]
     )
-    objections = [
+    active_ids = {item.id for item in record.active_epistemic_items}
+    # A recommendation to revise is not a revision. Only report challenges whose
+    # target is still standing, and say that the rework did not happen.
+    outstanding = [
         challenge
         for challenge in record.skeptical_challenges
-        if challenge.disposition is ChallengeDisposition.REJECT
+        if challenge.disposition is not ChallengeDisposition.RETAIN
+        and challenge.target_id in active_ids
     ]
-    if objections:
-        lines.append(f"Standing objection: {objections[-1].challenge}")
+    if outstanding:
+        lines.append(
+            f"Unaddressed objection ({CHALLENGE_LABELS[outstanding[-1].disposition].lower()}, "
+            f"no revision was performed): {outstanding[-1].challenge}"
+        )
+    state = revision_state(record)
+    if state is not RevisionState.NONE:
+        lines.append(
+            f"Retired after review: {len(record.superseded_item_ids)} item(s) withdrawn from "
+            f"use — {state.value}."
+        )
     if record.selected_action is not None:
-        lines.append(f"Proposed action: {record.selected_action.statement}")
+        lines.append(
+            f"{record.action_status.value.title()} action: {record.selected_action.statement}"
+        )
     if record.unresolved_questions:
         lines.append(f"Open questions: {len(record.unresolved_questions)} recorded below.")
     return tuple(lines)
@@ -151,6 +279,7 @@ def render_record(record: InvestigationRecord) -> str:
     """Render a readable report followed by the lossless versioned record."""
 
     groups = group_epistemic_items(record.epistemic_items)
+    superseded = frozenset(record.superseded_item_ids)
     findings = [f"- {_markdown_text(line)}" for line in key_findings(record)] or [
         "- Nothing to summarize yet; the investigation has not reached synthesis."
     ]
@@ -165,8 +294,11 @@ def render_record(record: InvestigationRecord) -> str:
         "## Overview",
         "",
         f"- **ID:** {_markdown_text(record.id)}",
+        f"- **Progress:** {progress_summary(record)}",
         f"- **Stage:** {record.workflow.stage.value}",
         f"- **Status:** {record.workflow.status.value}",
+        f"- **Execution mode:** {record.execution_mode.value}",
+        f"- **Revision cycles performed:** {record.skeptical_revision_cycles}",
         f"- **Depth:** {record.workflow.depth.value}",
         f"- **Created:** {record.workflow.created_at.isoformat()}",
         f"- **Updated:** {record.workflow.updated_at.isoformat()}",
@@ -179,19 +311,19 @@ def render_record(record: InvestigationRecord) -> str:
         "",
         "## Premises",
         "",
-        *_epistemic_lines(groups.premises),
+        *_epistemic_lines(groups.premises, superseded),
         "",
         "## Evidence",
         "",
-        *_epistemic_lines(groups.evidence),
+        *_epistemic_lines(groups.evidence, superseded),
         "",
         "## Derived claims",
         "",
-        *_epistemic_lines(groups.claims),
+        *_epistemic_lines(groups.claims, superseded),
         "",
         "## Connections and hypotheses",
         "",
-        *_epistemic_lines(groups.exploratory),
+        *_epistemic_lines(groups.exploratory, superseded),
         "",
         "## Skeptical challenges",
         "",
@@ -217,6 +349,9 @@ def render_record(record: InvestigationRecord) -> str:
         "",
         "This versioned block is the canonical data used to resume and rebuild indexes.",
         "",
+        "Only this block is read back. Editing the prose above changes nothing and is",
+        "overwritten the next time the record is saved.",
+        "",
         _METADATA_HEADER.rstrip("\n"),
         record.model_dump_json(indent=2),
         _METADATA_FOOTER.rstrip("\n"),
@@ -241,7 +376,10 @@ def parse_record(text: str) -> InvestigationRecord:
         raise RecordFormatError("canonical metadata block is invalid") from None
 
 
-def _epistemic_lines(items: Iterable[EpistemicItem]) -> list[str]:
+def _epistemic_lines(
+    items: Iterable[EpistemicItem],
+    superseded: frozenset[str] = frozenset(),
+) -> list[str]:
     lines: list[str] = []
     for item in items:
         subtype = ""
@@ -249,15 +387,17 @@ def _epistemic_lines(items: Iterable[EpistemicItem]) -> list[str]:
             subtype = f" / {item.details.evidence_type}"
         elif isinstance(item, ExploratoryItem):
             subtype = f" / {item.exploratory_type.value}"
+        retired = " _(retired by review)_" if item.id in superseded else ""
         lines.extend(
             (
-                f"- **{_markdown_text(item.id)}** `{item.category}{subtype}` — "
+                f"- **{_markdown_text(item.id)}** `{item.category}{subtype}`{retired} — "
                 f"{_markdown_text(item.statement)}",
                 f"  - Confidence: {item.uncertainty.level.value} — "
                 f"{_markdown_text(item.uncertainty.rationale)}",
             )
         )
         if isinstance(item, Evidence):
+            lines.append(f"  - Verification: {VERIFICATION_LABELS[item.verification]}")
             lines.extend(_provenance_lines(item.provenance.origin, item.provenance.locator))
             for field_name, value in item.details.model_dump(mode="json").items():
                 if field_name != "evidence_type" and value is not None:
@@ -278,6 +418,9 @@ def _epistemic_lines(items: Iterable[EpistemicItem]) -> list[str]:
                 f"{link.kind.value} "
                 f"{f'{link.target_investigation_id}/' if link.target_investigation_id else ''}"
                 f"{link.target_id}"
+                # A reference into another record is not resolved here, so it is
+                # never presented as established support.
+                + (" (external, unresolved)" if link.target_investigation_id else "")
                 for link in item.links
             )
             lines.append(f"  - Relationships: {_markdown_text(rendered_links)}")
@@ -300,9 +443,15 @@ def _source_lines(record: InvestigationRecord) -> list[str]:
 def _challenge_lines(record: InvestigationRecord) -> list[str]:
     if not record.skeptical_challenges:
         return ["- None recorded."]
+    superseded = frozenset(record.superseded_item_ids)
     return [
-        f"- **{challenge.disposition.value.title()} {challenge.target_id}:** "
-        f"{_markdown_text(challenge.challenge)} — {_markdown_text(challenge.rationale)}"
+        f"- **{CHALLENGE_LABELS[challenge.disposition]} — {challenge.target_id}"
+        + (
+            f" (retired from use; {replacement_state(record, challenge.target_id).value})"
+            if challenge.target_id in superseded
+            else " (still standing; no revision was performed)"
+        )
+        + f":** {_markdown_text(challenge.challenge)} — {_markdown_text(challenge.rationale)}"
         for challenge in record.skeptical_challenges
     ]
 
@@ -313,6 +462,9 @@ def _action_lines(record: InvestigationRecord) -> list[str]:
         return ["- None selected."]
     lines = [
         f"- **Action:** {_markdown_text(action.statement)}",
+        f"- **Decision:** {record.action_status.value}",
+        f"- **Authored by:** {action.authored_by}",
+        "- **Tests hypotheses:** " + (", ".join(action.hypothesis_ids) or "None recorded"),
     ]
     if action.procedure is not None:
         lines.append(f"- **Procedure:** {_markdown_text(action.procedure)}")
@@ -389,9 +541,15 @@ def _reject_symbolic_link(path: Path) -> None:
 
 
 __all__ = [
+    "CHALLENGE_LABELS",
+    "VERIFICATION_LABELS",
+    "RevisionState",
+    "replacement_state",
+    "revision_state",
     "MarkdownInvestigationRepository",
     "RecordFormatError",
     "key_findings",
+    "progress_summary",
     "parse_record",
     "render_record",
 ]

@@ -1,17 +1,16 @@
-"""Deterministic typed specialist contributions for orchestration tests."""
+"""Deterministic typed specialist contributions for local preview runs."""
 
 from forge.application.orchestrator import SpecialistContribution, _decision_prompt
 from forge.domain.epistemics import (
     Confidence,
     ConfidenceLevel,
-    DirectObservationDetails,
-    Evidence,
+    EpistemicItem,
     ExploratoryItem,
     ExploratoryType,
     Premise,
     Provenance,
 )
-from forge.domain.investigation import WorkflowStage
+from forge.domain.investigation import DEPTH_POLICIES, WorkflowStage
 from forge.gateways.model import ModelRole
 from forge.persistence.metadata import (
     ActionProposal,
@@ -20,8 +19,16 @@ from forge.persistence.metadata import (
     SkepticalChallenge,
 )
 
+_PREVIEW_NOTE = "Synthetic preview output. No model produced it and it is not a finding."
+
+
+def _latest(record: InvestigationRecord, predicate) -> EpistemicItem | None:
+    return next((item for item in reversed(record.active_epistemic_items) if predicate(item)), None)
+
 
 class DeterministicSpecialistRunner:
+    """Local stand-in specialists. Every item it writes is labelled as synthetic."""
+
     def __init__(self) -> None:
         self.calls: list[ModelRole] = []
 
@@ -31,100 +38,110 @@ class DeterministicSpecialistRunner:
         record: InvestigationRecord,
     ) -> SpecialistContribution:
         self.calls.append(role)
+        cycle = record.skeptical_revision_cycles
         confidence = Confidence(
             level=ConfidenceLevel.MEDIUM,
-            rationale="Deterministic walking-skeleton output requiring later verification.",
+            rationale="Synthetic preview output requiring verification before any use.",
         )
         if role is ModelRole.LEAD:
             return SpecialistContribution(
-                decision_prompt=_decision_prompt(record.id, WorkflowStage.FOCUS_CHECKPOINT)
+                decision_prompt=_decision_prompt(record, WorkflowStage.FOCUS_CHECKPOINT)
             )
         if role is ModelRole.RESEARCHER:
             return SpecialistContribution(
                 epistemic_items=(
                     Premise(
-                        id="epi_constraint_premise",
+                        id=f"epi_constraint_premise_{cycle}",
                         statement=(
                             "The relevant system operates under at least one binding constraint."
                         ),
                         uncertainty=confidence,
                         origin="First-principles decomposition",
+                        notes=_PREVIEW_NOTE,
                     ),
-                    Evidence(
-                        id="epi_seed_observation",
+                    # The seed is a question the user asked, not something anyone
+                    # observed; calling it evidence would manufacture provenance.
+                    Premise(
+                        id=f"epi_seed_statement_{cycle}",
                         statement=record.seed,
                         uncertainty=confidence,
-                        provenance=Provenance(origin="User-provided seed"),
-                        details=DirectObservationDetails(
-                            observer="User",
-                            conditions="Initial investigation statement",
-                        ),
+                        origin="User-provided investigation seed",
+                        notes=_PREVIEW_NOTE,
                     ),
                 )
             )
         if role is ModelRole.CONNECTION_FINDER:
+            # Base the connection on whatever this record actually holds; fixed
+            # ids only work on records this runner also seeded.
+            basis = tuple(
+                item.id
+                for item in record.active_epistemic_items
+                if not isinstance(item, ExploratoryItem)
+            )[-2:]
+            if not basis:
+                raise ValueError("deterministic connections require a saved premise or evidence")
             return SpecialistContribution(
                 epistemic_items=(
                     ExploratoryItem(
-                        id="epi_constraint_connection",
+                        id=f"epi_constraint_connection_{cycle}",
                         statement=(
                             "Binding constraints may reveal analogous behavior across domains."
                         ),
                         uncertainty=confidence,
-                        provenance=Provenance(origin="Deterministic Connection Finder"),
+                        provenance=Provenance(origin="Deterministic Connection Finder (preview)"),
                         exploratory_type=ExploratoryType.CONNECTION,
-                        based_on=("epi_constraint_premise", "epi_seed_observation"),
+                        based_on=basis,
+                        notes=_PREVIEW_NOTE,
                     ),
                 )
             )
         if role is ModelRole.SYNTHESIZER:
-            connection = next(
-                (
-                    item
-                    for item in reversed(record.epistemic_items)
-                    if isinstance(item, ExploratoryItem)
+            connection = _latest(
+                record,
+                lambda item: (
+                    isinstance(item, ExploratoryItem)
                     and item.exploratory_type is ExploratoryType.CONNECTION
                 ),
-                None,
             )
             if connection is None:
                 raise ValueError("deterministic synthesis requires a saved connection")
             return SpecialistContribution(
                 epistemic_items=(
                     ExploratoryItem(
-                        id="epi_constraint_hypothesis",
+                        id=f"epi_constraint_hypothesis_{cycle}",
                         statement=(
                             "The same constraint pattern predicts a testable cross-domain effect."
                         ),
                         uncertainty=confidence,
-                        provenance=Provenance(origin="Deterministic Synthesizer"),
+                        provenance=Provenance(origin="Deterministic Synthesizer (preview)"),
                         exploratory_type=ExploratoryType.HYPOTHESIS,
                         based_on=(connection.id,),
+                        notes=_PREVIEW_NOTE,
                     ),
                 )
             )
         if role is ModelRole.SKEPTIC:
-            hypothesis = next(
-                (
-                    item
-                    for item in reversed(record.epistemic_items)
-                    if isinstance(item, ExploratoryItem)
-                    and item.exploratory_type is ExploratoryType.HYPOTHESIS
-                ),
-                None,
-            )
-            if hypothesis is None:
+            hypotheses = record.active_hypotheses
+            if not hypotheses:
                 raise ValueError("deterministic skepticism requires a saved hypothesis")
+            # Every hypothesis needs exactly one disposition. Asking for rework
+            # the depth cannot afford would retire the only hypothesis and leave
+            # the preview with no action, so mirror the configured allowance.
+            allowance = DEPTH_POLICIES[record.workflow.depth].max_skeptical_revisions
+            disposition = (
+                ChallengeDisposition.REVISE if cycle < allowance else ChallengeDisposition.RETAIN
+            )
             return SpecialistContribution(
-                skeptical_challenges=(
+                skeptical_challenges=tuple(
                     SkepticalChallenge(
                         target_id=hypothesis.id,
                         challenge=(
                             "The proposed analogy may preserve language but not causal structure."
                         ),
-                        disposition=ChallengeDisposition.REVISE,
+                        disposition=disposition,
                         rationale="Retain only predictions that can be independently tested.",
-                    ),
+                    )
+                    for hypothesis in hypotheses
                 )
             )
         if role is ModelRole.EXPERIMENT_DESIGNER:
@@ -140,6 +157,11 @@ class DeterministicSpecialistRunner:
                     stopping_condition=(
                         "Stop after one disconfirming comparison or two consistent results."
                     ),
+                    procedure=(
+                        "Choose two systems with the same binding constraint, vary that "
+                        "constraint alone, and record both outcomes."
+                    ),
+                    reproducibility_needs="Record both systems, the constraint, and each outcome.",
                 )
             )
         raise ValueError(f"unsupported deterministic specialist role: {role}")

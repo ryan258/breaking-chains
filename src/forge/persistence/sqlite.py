@@ -4,6 +4,7 @@ import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from time import time
 
 from pydantic import ValidationError
 
@@ -114,6 +115,17 @@ class ProjectionRecordNotFound(LookupError):
     """No indexed investigation has the requested identifier."""
 
 
+class ProjectionUnavailable(RuntimeError):
+    """The disposable index cannot be opened; canonical work must continue."""
+
+    def __init__(self, path: Path, cause: Exception) -> None:
+        self.path = path
+        super().__init__(
+            f"The search index at {path} could not be opened ({cause}). "
+            "Canonical records are unaffected; run: forge rebuild-index"
+        )
+
+
 class SQLiteProjection:
     """Transactional, normalized projection that can be rebuilt from Markdown."""
 
@@ -133,18 +145,25 @@ class SQLiteProjection:
             os.fchmod(descriptor, 0o600)
         finally:
             os.close(descriptor)
-        with self._connect() as connection:
-            connection.executescript(_SCHEMA)
-            row = connection.execute("SELECT version FROM schema_info LIMIT 1").fetchone()
-            if row is None:
-                connection.execute(
-                    "INSERT INTO schema_info (version) VALUES (?)",
-                    (_SCHEMA_VERSION,),
-                )
-            elif row[0] == 1:
-                connection.executescript(_MIGRATE_V1_TO_V2)
-            elif row[0] != _SCHEMA_VERSION:
-                raise RuntimeError("unsupported SQLite projection schema")
+        try:
+            with self._connect() as connection:
+                connection.executescript(_SCHEMA)
+                row = connection.execute("SELECT version FROM schema_info LIMIT 1").fetchone()
+                if row is None:
+                    connection.execute(
+                        "INSERT INTO schema_info (version) VALUES (?)",
+                        (_SCHEMA_VERSION,),
+                    )
+                elif row[0] == 1:
+                    connection.executescript(_MIGRATE_V1_TO_V2)
+                elif row[0] != _SCHEMA_VERSION:
+                    raise ProjectionUnavailable(
+                        self.path, RuntimeError("unsupported projection schema")
+                    )
+        except sqlite3.DatabaseError as error:
+            # Malformed bytes, a foreign file, or a read-only index must not be
+            # able to hold the canonical Markdown archive hostage.
+            raise ProjectionUnavailable(self.path, error) from None
 
     def save(self, record: InvestigationRecord) -> None:
         """Replace one investigation projection in a single SQL transaction."""
@@ -247,6 +266,30 @@ class SQLiteProjection:
         return connection
 
 
+def rebuild_projection(
+    path: Path,
+    records: tuple[InvestigationRecord, ...],
+) -> SQLiteProjection:
+    """Rebuild the index beside the old one and swap it in only once it works.
+
+    Building in place cannot repair a file that is too damaged to open, so a
+    fresh database is written and validated first, and the damaged one is kept
+    for diagnosis rather than deleted.
+    """
+
+    staging = path.with_name(f"{path.name}.rebuild")
+    staging.unlink(missing_ok=True)
+    projection = SQLiteProjection(staging)
+    projection.rebuild(records)
+    if projection.count_investigations() != len(records):
+        raise RuntimeError("rebuilt index does not contain every canonical record")
+    if path.exists():
+        quarantine = path.with_name(f"{path.name}.corrupt-{int(time())}")
+        os.replace(path, quarantine)
+    os.replace(staging, path)
+    return SQLiteProjection(path)
+
+
 def _validate_record(record: InvestigationRecord) -> InvestigationRecord:
     try:
         return InvestigationRecord.model_validate(record.model_dump(mode="python"))
@@ -342,6 +385,8 @@ def _escape_like(value: str) -> str:
 
 __all__ = [
     "ProjectionRecordNotFound",
+    "ProjectionUnavailable",
     "SQLiteProjection",
     "SearchHit",
+    "rebuild_projection",
 ]

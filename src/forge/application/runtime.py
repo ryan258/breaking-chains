@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 from forge.application.budgets import BudgetPolicy, DepthBudget
 from forge.application.orchestrator import InvestigationOrchestrator
@@ -15,8 +16,12 @@ from forge.gateways.openrouter import OpenRouterGateway
 from forge.observability.trace import TraceWriter
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import InvestigationRecord
-from forge.persistence.sqlite import SQLiteProjection
+from forge.persistence.sqlite import ProjectionUnavailable, SQLiteProjection
 from forge.persistence.unit_of_work import InvestigationUnitOfWork
+
+# ponytail: a flat cap instead of true streaming. Raise it if an archive ever
+# exceeds this many matching items for one query.
+_MAX_CONTENT_SEARCH_HITS = 2000
 
 
 def repository(settings: ForgeSettings) -> MarkdownInvestigationRepository:
@@ -25,10 +30,43 @@ def repository(settings: ForgeSettings) -> MarkdownInvestigationRepository:
     return MarkdownInvestigationRepository(settings.output_dir / "investigations")
 
 
-def projection(settings: ForgeSettings) -> SQLiteProjection:
-    """Return the disposable search projection used by every local adapter."""
+def projection_path(settings: ForgeSettings) -> Path:
+    """Return where the disposable search projection lives."""
 
-    return SQLiteProjection(settings.data_dir / "forge.sqlite3")
+    return settings.data_dir / "forge.sqlite3"
+
+
+def projection(settings: ForgeSettings) -> SQLiteProjection | None:
+    """Return the search projection, or None when the index is unusable.
+
+    A damaged disposable index degrades search; it must never block reading or
+    continuing canonical work.
+    """
+
+    try:
+        return SQLiteProjection(projection_path(settings))
+    except (ProjectionUnavailable, ValueError):
+        return None
+
+
+def search_hits(
+    settings: ForgeSettings,
+    query: str,
+    *,
+    category: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[tuple[object, ...], int | None]:
+    """Return one page of indexed hits plus the offset of the next page."""
+
+    index = projection(settings)
+    if index is None:
+        return (), None
+    try:
+        hits = index.search(query, category=category, limit=limit, offset=offset)
+    except sqlite3.DatabaseError:
+        return (), None
+    return hits, (offset + limit if len(hits) == limit else None)
 
 
 def filter_records(
@@ -41,11 +79,20 @@ def filter_records(
     needle = query.strip().casefold()
     if not needle:
         return records
+    index = projection(settings)
+    content_matches: set[str] = set()
     try:
-        content_matches = {
-            hit.investigation_id for hit in projection(settings).search(query.strip())
-        }
-    except (ValueError, sqlite3.OperationalError):
+        if index is not None:
+            # Page through every hit: an early record with many matching items
+            # used to hide every later matching case behind a fixed 50-row cap.
+            offset = 0
+            while offset < _MAX_CONTENT_SEARCH_HITS:
+                page = index.search(query.strip(), limit=100, offset=offset)
+                content_matches.update(hit.investigation_id for hit in page)
+                if len(page) < 100:
+                    break
+                offset += 100
+    except (ValueError, sqlite3.DatabaseError):
         # A stale or missing projection only narrows content search; the
         # canonical seed and focus matches below still apply.
         content_matches = set()
@@ -118,6 +165,10 @@ async def orchestrator_context(
         api_key=settings.openrouter_api_key.get_secret_value(),
         base_url=str(settings.openrouter_base_url),
         trace=trace,
+        # Retry policy lives in one place. A hidden second HTTP attempt inside
+        # the gateway is spend the approved call ceiling never reserved, so the
+        # runner owns every attempt and budgets each one.
+        max_retries=0,
     ) as gateway:
         specialists = LiveSpecialistRunner(
             gateway=gateway,
@@ -132,5 +183,7 @@ __all__ = [
     "filter_records",
     "orchestrator_context",
     "projection",
+    "projection_path",
     "repository",
+    "search_hits",
 ]

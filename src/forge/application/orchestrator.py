@@ -28,11 +28,14 @@ from forge.domain.epistemics import (
     ConfidenceLevel,
     EpistemicItem,
     Evidence,
+    EvidenceVerification,
     PrimarySourceDetails,
     Provenance,
+    dependency_edges,
 )
 from forge.domain.identifiers import InvestigationId
 from forge.domain.investigation import (
+    DEPTH_POLICIES,
     DepthMode,
     InvestigationWorkflow,
     WorkflowStage,
@@ -41,9 +44,14 @@ from forge.domain.investigation import (
 from forge.gateways.model import FailureKind, ModelReceipt, ModelRole
 from forge.persistence.metadata import (
     ActionProposal,
+    ActionStatus,
+    ApprovalBatch,
     ChallengeDisposition,
+    ExecutionMode,
     InvestigationRecord,
     LocalSourceReference,
+    PriorReference,
+    RevisionCycle,
     SkepticalChallenge,
 )
 
@@ -119,11 +127,8 @@ _ROLE_STAGES = {
     ),
 }
 
-_MAX_SKEPTICAL_REVISIONS = {
-    DepthMode.QUICK: 0,
-    DepthMode.STANDARD: 1,
-    DepthMode.DEEP: 3,
-}
+# Dispositions that send a hypothesis back for rework rather than accepting it.
+_REWORK_DISPOSITIONS = frozenset({ChallengeDisposition.REVISE, ChallengeDisposition.REJECT})
 
 
 class InvestigationOrchestrator:
@@ -151,6 +156,7 @@ class InvestigationOrchestrator:
         prior_investigation_ids: tuple[str, ...] = (),
         preflight_decisions: tuple[DecisionAttempt, ...] = (),
         live_confirmation: DecisionAttempt | None = None,
+        approval_batch: ApprovalBatch | None = None,
     ) -> OrchestrationView:
         if (
             live_confirmation is not None
@@ -159,6 +165,7 @@ class InvestigationOrchestrator:
             raise ValueError("live confirmation does not belong to this investigation")
         async with self._investigation_lock(investigation_id):
             if not self._store.exists(investigation_id):
+                prior_references = self._prior_references(prior_investigation_ids, depth)
                 live_approved = bool(
                     live_confirmation is not None
                     and live_confirmation.selection is not None
@@ -175,7 +182,11 @@ class InvestigationOrchestrator:
                     ),
                     source_references=(source_reference,) if source_reference else (),
                     prior_investigation_ids=prior_investigation_ids,
+                    prior_references=prior_references,
+                    unresolved_questions=_synthetic_prior_warning(prior_references, live_approved),
                     live_execution_approved=live_approved,
+                    execution_mode=(ExecutionMode.LIVE if live_approved else ExecutionMode.PREVIEW),
+                    approval_batch=approval_batch if live_approved else None,
                 )
                 self._store.save(record)
             return await self._run_until_checkpoint_locked(investigation_id)
@@ -188,8 +199,9 @@ class InvestigationOrchestrator:
         self,
         investigation_id: str,
         confirmation: DecisionAttempt,
+        approval_batch: ApprovalBatch | None = None,
     ) -> InvestigationRecord:
-        """Persist a fresh A approval before resuming paid work."""
+        """Persist a fresh A approval and the batch allowance it grants."""
 
         if (
             confirmation.error is not None
@@ -201,12 +213,18 @@ class InvestigationOrchestrator:
             raise ValueError("resuming live execution requires an A confirmation")
         async with self._investigation_lock(investigation_id):
             record = self._store.load(investigation_id)
-            updated = record.model_copy(
-                update={
-                    "decisions": (*record.decisions, confirmation),
-                    "live_execution_approved": True,
-                }
-            )
+            updates: dict[str, object] = {
+                "decisions": (*record.decisions, confirmation),
+                "live_execution_approved": True,
+                "execution_mode": ExecutionMode.LIVE,
+            }
+            if approval_batch is not None:
+                # An approved batch starts counting from the receipts already on
+                # record, so pausing early never banks unused calls for later.
+                updates["approval_batch"] = approval_batch.model_copy(
+                    update={"receipts_at_start": len(record.model_receipts)}
+                )
+            updated = record.model_copy(update=updates)
             self._store.save(updated)
             return updated
 
@@ -356,10 +374,9 @@ class InvestigationOrchestrator:
             or source_paused
         )
         if should_pause:
+            # Pausing is not answering: every unfinished checkpoint keeps its
+            # question so resume re-asks it instead of advancing past it.
             updates["workflow"] = record.workflow.pause(at=self._at(record))
-        if action_deferred or source_paused:
-            # Deferring is not acceptance: keep the question open so resume
-            # re-asks it instead of falling through to COMPLETED.
             updates["pending_decision"] = prompt
 
         if stage is WorkflowStage.SOURCE_CONSENT:
@@ -381,17 +398,31 @@ class InvestigationOrchestrator:
                 )
         elif stage is WorkflowStage.FOCUS_CHECKPOINT:
             updates["selected_focus"] = attempt.custom_answer or attempt.selection.label
-        elif stage is WorkflowStage.EVIDENCE_CHECKPOINT and attempt.custom_answer:
-            updates["unresolved_questions"] = (
-                *record.unresolved_questions,
-                attempt.custom_answer,
-            )
+        elif stage is WorkflowStage.EVIDENCE_CHECKPOINT:
+            caveat = attempt.custom_answer or _EVIDENCE_CAVEATS.get(letter)
+            if caveat:
+                updates["unresolved_questions"] = (*record.unresolved_questions, caveat)
         elif stage is WorkflowStage.ACTION_CHECKPOINT:
+            updates["action_status"] = {
+                ChoiceLetter.A: ActionStatus.ACCEPTED,
+                ChoiceLetter.B: ActionStatus.DEFERRED,
+                ChoiceLetter.C: ActionStatus.REJECTED,
+                ChoiceLetter.D: ActionStatus.PROPOSED,
+                ChoiceLetter.E: ActionStatus.ACCEPTED,
+            }[letter]
             if letter is ChoiceLetter.C:
                 updates["selected_action"] = None
             elif letter is ChoiceLetter.E and record.selected_action is not None:
                 updates["selected_action"] = record.selected_action.model_copy(
-                    update={"statement": attempt.custom_answer}
+                    update={"statement": attempt.custom_answer, "authored_by": "user"}
+                )
+                # Only the statement was rewritten. Saying so is cheaper and more
+                # honest than silently presenting the old procedure as matching.
+                updates["unresolved_questions"] = (
+                    *record.unresolved_questions,
+                    "The action statement was rewritten by hand. Its procedure, expected and "
+                    "disconfirming signals, cost, risk, and stopping condition still come from "
+                    "the earlier proposal and were not revalidated against the new statement.",
                 )
         record = record.model_copy(update=updates)
         self._store.save(record)
@@ -409,9 +440,17 @@ class InvestigationOrchestrator:
                 self._store.save(record)
             return OrchestrationView(record=record, prompt=record.pending_decision)
 
-    async def resume(self, investigation_id: str) -> OrchestrationView:
+    async def resume(
+        self,
+        investigation_id: str,
+        *,
+        execution_mode: ExecutionMode | None = None,
+    ) -> OrchestrationView:
         async with self._investigation_lock(investigation_id):
             record = self._store.load(investigation_id)
+            if execution_mode is not None and record.execution_mode is not execution_mode:
+                record = record.model_copy(update={"execution_mode": execution_mode})
+                self._store.save(record)
             if record.workflow.status is WorkflowStatus.PAUSED:
                 record = record.model_copy(
                     update={"workflow": record.workflow.resume(at=self._at(record))}
@@ -438,21 +477,95 @@ class InvestigationOrchestrator:
         if role_stage is None:
             raise RuntimeError(f"orchestrator cannot advance stage {stage}")
         role, next_stage = role_stage
+        if role is ModelRole.EXPERIMENT_DESIGNER and not record.active_hypotheses:
+            # Nothing survived review. Designing a test anyway would bind an
+            # action to a hypothesis the reviewer rejected.
+            return self._persist_transition(
+                record.model_copy(
+                    update={
+                        "selected_action": None,
+                        "unresolved_questions": (
+                            *record.unresolved_questions,
+                            "No hypothesis survived skeptical review, so no test was designed. "
+                            "The retired hypotheses and their challenges are recorded above.",
+                        ),
+                    }
+                ),
+                next_stage,
+            )
         contribution = await self._specialists.run(role, record)
         record = self._apply_contribution(record, role, contribution)
-        if (
-            role is ModelRole.SKEPTIC
-            and any(
-                challenge.disposition is ChallengeDisposition.REJECT
-                for challenge in contribution.skeptical_challenges
+        if role is ModelRole.SKEPTIC:
+            reworked = self._revision_is_affordable(record)
+            record, retired_now = self._retire_challenged_hypotheses(
+                record, contribution, reworked=reworked
             )
-            and record.skeptical_revision_cycles < _MAX_SKEPTICAL_REVISIONS[record.workflow.depth]
-        ):
-            record = record.model_copy(
-                update={"skeptical_revision_cycles": record.skeptical_revision_cycles + 1}
-            )
-            return self._persist_checkpoint(record, WorkflowStage.EVIDENCE_CHECKPOINT)
+            if retired_now and reworked:
+                return self._persist_checkpoint(
+                    record.model_copy(
+                        update={"skeptical_revision_cycles": record.skeptical_revision_cycles + 1}
+                    ),
+                    WorkflowStage.EVIDENCE_CHECKPOINT,
+                )
         return self._persist_transition(record, next_stage)
+
+    @staticmethod
+    def _retire_challenged_hypotheses(
+        record: InvestigationRecord,
+        contribution: SpecialistContribution,
+        *,
+        reworked: bool,
+    ) -> tuple[InvestigationRecord, bool]:
+        """Apply the reviewer's verdict, whether or not a rework is affordable.
+
+        Revise and reject both mean the hypothesis as written does not stand.
+        Withholding retirement when the revision allowance is spent would leave a
+        rejected hypothesis looking like a survivor and let an action bind to it.
+        """
+
+        active_ids = {item.id for item in record.active_epistemic_items}
+        retired = {
+            challenge.target_id
+            for challenge in contribution.skeptical_challenges
+            if challenge.disposition in _REWORK_DISPOSITIONS and challenge.target_id in active_ids
+        }
+        if not retired:
+            return record, False
+        superseded = {*record.superseded_item_ids, *retired}
+        # Anything built on a retired hypothesis is retired with it.
+        changed = True
+        while changed:
+            changed = False
+            for item in record.epistemic_items:
+                if item.id not in superseded and superseded.intersection(dependency_edges(item)):
+                    superseded.add(item.id)
+                    changed = True
+        # Record where this retirement happened in the item sequence, so a
+        # hypothesis that merely survived the same review is never later
+        # mistaken for one synthesized to replace a retired peer.
+        cycle = RevisionCycle(
+            retired_item_ids=tuple(
+                item.id for item in record.epistemic_items if item.id in retired
+            ),
+            items_before=len(record.epistemic_items),
+            reworked=reworked,
+        )
+        retired_record = record.model_copy(
+            update={
+                "superseded_item_ids": tuple(
+                    item.id for item in record.epistemic_items if item.id in superseded
+                ),
+                "revision_cycles": (*record.revision_cycles, cycle),
+            }
+        )
+        return retired_record, True
+
+    @staticmethod
+    def _revision_is_affordable(record: InvestigationRecord) -> bool:
+        """Whether this depth still allows sending a retired hypothesis back."""
+
+        allowance = DEPTH_POLICIES[record.workflow.depth].max_skeptical_revisions
+        return record.skeptical_revision_cycles < allowance
 
     async def _persist_focus_checkpoint(
         self,
@@ -481,7 +594,7 @@ class InvestigationOrchestrator:
     ) -> InvestigationRecord:
         advanced = record.workflow.advance(stage, at=self._at(record))
         checkpoint = record.model_copy(
-            update={"workflow": advanced, "pending_decision": _decision_prompt(record.id, stage)}
+            update={"workflow": advanced, "pending_decision": _decision_prompt(record, stage)}
         )
         self._store.save(checkpoint)
         return checkpoint
@@ -517,7 +630,13 @@ class InvestigationOrchestrator:
                 *contribution.skeptical_challenges,
             )
         if role is ModelRole.EXPERIMENT_DESIGNER:
-            updates["selected_action"] = contribution.selected_action
+            action = contribution.selected_action
+            if action is not None:
+                action = action.model_copy(
+                    update={"hypothesis_ids": tuple(item.id for item in record.active_hypotheses)}
+                )
+            updates["selected_action"] = action
+            updates["action_status"] = ActionStatus.PROPOSED
         return record.model_copy(update=updates)
 
     @staticmethod
@@ -528,6 +647,67 @@ class InvestigationOrchestrator:
             WorkflowStage.EVIDENCE_CHECKPOINT: DecisionKind.EVIDENCE_CHECKPOINT,
             WorkflowStage.ACTION_CHECKPOINT: DecisionKind.ACTION_CHECKPOINT,
         }.get(stage)
+
+    def _prior_references(
+        self,
+        prior_investigation_ids: tuple[str, ...],
+        depth: DepthMode,
+    ) -> tuple[PriorReference, ...]:
+        """Carry the selected prior records' conclusions, not just their seeds.
+
+        Only records the user explicitly chose are read, and only their focus,
+        surviving hypotheses, and accepted action travel forward, each keeping a
+        stable reference back to the record it came from.
+        """
+
+        if not DEPTH_POLICIES[depth].retrieve_prior_conclusions:
+            return ()
+        references: list[PriorReference] = []
+        for prior_id in prior_investigation_ids:
+            try:
+                prior = self._store.load(prior_id)
+            except Exception:
+                # A prior record that cannot be read is simply not carried over;
+                # the new investigation must not fail because of an old one.
+                continue
+            reviewed = {
+                challenge.target_id: challenge.disposition.value
+                for challenge in prior.skeptical_challenges
+            }
+            if prior.selected_focus:
+                references.append(
+                    PriorReference(
+                        investigation_id=prior.id,
+                        kind="focus",
+                        statement=prior.selected_focus,
+                        execution_mode=prior.execution_mode,
+                    )
+                )
+            references.extend(
+                PriorReference(
+                    investigation_id=prior.id,
+                    item_id=item.id,
+                    kind="hypothesis",
+                    statement=item.statement,
+                    execution_mode=prior.execution_mode,
+                    confidence=item.uncertainty.level.value,
+                    status=reviewed.get(item.id, "not reviewed"),
+                )
+                for item in prior.active_hypotheses
+            )
+            # Only an action the user actually accepted is a conclusion. A
+            # proposed or deferred one is still an open question over there.
+            if prior.selected_action is not None and prior.action_status is ActionStatus.ACCEPTED:
+                references.append(
+                    PriorReference(
+                        investigation_id=prior.id,
+                        kind="action",
+                        statement=prior.selected_action.statement,
+                        execution_mode=prior.execution_mode,
+                        status=prior.action_status.value,
+                    )
+                )
+        return tuple(references)
 
     def _at(self, record: InvestigationRecord) -> datetime:
         """Keep persisted workflow time monotonic across restarts and clock skew."""
@@ -554,9 +734,16 @@ class InvestigationOrchestrator:
         acquired = False
         try:
             os.fchmod(descriptor, 0o600)
-            # Block in a worker thread instead of polling; the adapters run one
-            # bounded operation per asyncio.run, so cancellation is not expected.
-            await asyncio.to_thread(fcntl.flock, descriptor, fcntl.LOCK_EX)
+            # ponytail: poll a non-blocking lock instead of parking a worker
+            # thread, so cancelling here cannot close the descriptor out from
+            # under a thread still waiting on it. A notify path would only be
+            # worth it under real multi-process contention.
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    await asyncio.sleep(0.05)
             acquired = True
             yield
         finally:
@@ -637,11 +824,22 @@ _CHECKPOINT_COPY: dict[
 }
 
 
-def _decision_prompt(investigation_id: str, stage: WorkflowStage) -> DecisionPrompt:
+def decision_revision(record: InvestigationRecord, kind: DecisionKind) -> int:
+    """Count how many times this question has already been answered."""
+
+    return sum(
+        1
+        for decision in record.decisions
+        if decision.prompt.kind is kind and decision.selection is not None
+    )
+
+
+def _decision_prompt(record: InvestigationRecord, stage: WorkflowStage) -> DecisionPrompt:
     kind = InvestigationOrchestrator._expected_decision_kind(stage)
     if kind is None:
         raise ValueError("only checkpoint stages have decision prompts")
     question, copy, recommended = _CHECKPOINT_COPY[stage]
+    investigation_id = record.id
     options = tuple(
         DecisionOption(
             letter=letter,
@@ -652,12 +850,47 @@ def _decision_prompt(investigation_id: str, stage: WorkflowStage) -> DecisionPro
         )
         for letter, (label, description) in zip(ChoiceLetter, copy, strict=True)
     )
+    # A later revision of the same question is a different decision. Binding the
+    # revision into the identity keeps a stale tab from answering it.
     return DecisionPrompt(
-        id=f"{investigation_id}-{kind.value}-v1",
+        id=f"{investigation_id}-{kind.value}-v1-r{decision_revision(record, kind)}",
         kind=kind,
         question=question,
         options=options,
     )
+
+
+def _synthetic_prior_warning(
+    prior_references: tuple[PriorReference, ...],
+    live_approved: bool,
+) -> tuple[str, ...]:
+    """Carry the preview label with the material, not just with its own record."""
+
+    synthetic = {
+        reference.investigation_id
+        for reference in prior_references
+        if reference.execution_mode is not ExecutionMode.LIVE
+    }
+    if not synthetic or not live_approved:
+        return ()
+    return (
+        "Prior conclusions carried over from "
+        + ", ".join(sorted(synthetic))
+        + " came from a preview or unverified run: they are synthetic or of unestablished "
+        "origin and must not be treated as findings of this investigation.",
+    )
+
+
+_EVIDENCE_CAVEATS: dict[ChoiceLetter, str] = {
+    ChoiceLetter.B: (
+        "The user asked for extra weight on uncertainty: treat every low-confidence item "
+        "above as weak support and say so in later claims."
+    ),
+    ChoiceLetter.C: (
+        "The user asked to proceed cautiously: treat every later claim as provisional and "
+        "state what would overturn it."
+    ),
+}
 
 
 def _manual_source_evidence(record: InvestigationRecord) -> tuple[Evidence, ...]:
@@ -679,6 +912,7 @@ def _manual_source_evidence(record: InvestigationRecord) -> tuple[Evidence, ...]
                 source_reference=source.path,
                 content_hash=source.sha256,
             ),
+            verification=EvidenceVerification.USER_ATTESTED,
         )
         for index, source in enumerate(record.source_references, start=1)
     )

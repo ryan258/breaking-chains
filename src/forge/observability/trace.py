@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -29,16 +30,31 @@ _REDACTED = "[REDACTED]"
 
 
 def write_private_file(path: Path, content: str) -> None:
-    """Write owner-only text durably: temp file, fsync, atomic replace, chmod."""
+    """Write owner-only text durably: exclusive temp file, fsync, atomic replace.
 
-    temporary = path.with_suffix(f"{path.suffix}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        handle.write(content)
-        handle.flush()
-        os.fsync(handle.fileno())
-    temporary.replace(path)
-    os.chmod(path, 0o600)
+    A predictable temp name that an existing file or symlink could already
+    occupy is the part worth avoiding; mkstemp creates a fresh one exclusively.
+    """
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 class TraceWriter:

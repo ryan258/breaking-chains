@@ -34,6 +34,14 @@ class Confidence(DomainModel):
     rationale: NonEmptyText
 
 
+class EvidenceVerification(StrEnum):
+    """Whether an evidence item's provenance was checked against a real input."""
+
+    UNVERIFIED = "unverified"
+    SOURCE_ANCHORED = "source_anchored"
+    USER_ATTESTED = "user_attested"
+
+
 class Provenance(DomainModel):
     """Where an evidence item came from and where it can be inspected."""
 
@@ -134,6 +142,9 @@ class Evidence(BaseEpistemicItem):
     category: Literal["evidence"] = "evidence"
     provenance: Provenance
     details: EvidenceDetails
+    # Application-owned: role parsers overwrite whatever a model claims here, so
+    # a fabricated provenance structure can never present itself as checked.
+    verification: EvidenceVerification = EvidenceVerification.UNVERIFIED
 
 
 class DerivedClaim(BaseEpistemicItem):
@@ -213,6 +224,43 @@ def group_epistemic_items(items: Iterable[EpistemicItem]) -> EpistemicGroups:
     )
 
 
+def dependency_edges(item: EpistemicItem) -> tuple[EpistemicItemId, ...]:
+    """Return the local items this item claims to be derived from or based on."""
+
+    if isinstance(item, DerivedClaim):
+        return item.dependencies
+    if isinstance(item, ExploratoryItem):
+        return item.based_on
+    return ()
+
+
+def find_dependency_cycle(items: Iterable[EpistemicItem]) -> tuple[str, ...]:
+    """Return one derivation cycle if the reference graph is not acyclic."""
+
+    edges = {item.id: dependency_edges(item) for item in items}
+    state: dict[str, int] = {}
+    stack: list[str] = []
+
+    def visit(node: str) -> tuple[str, ...]:
+        if state.get(node) == 2:
+            return ()
+        if state.get(node) == 1:
+            return tuple(stack[stack.index(node) :]) + (node,)
+        state[node] = 1
+        stack.append(node)
+        for target in edges.get(node, ()):
+            if target in edges and (cycle := visit(target)):
+                return cycle
+        stack.pop()
+        state[node] = 2
+        return ()
+
+    for node in edges:
+        if cycle := visit(node):
+            return cycle
+    return ()
+
+
 def parse_epistemic_item(value: object) -> EpistemicItem:
     """Validate untrusted input at the domain boundary."""
 
@@ -228,6 +276,7 @@ __all__ = [
     "EpistemicItem",
     "EpistemicGroups",
     "Evidence",
+    "EvidenceVerification",
     "ExperimentResultDetails",
     "ExploratoryItem",
     "ExploratoryType",
@@ -236,6 +285,8 @@ __all__ = [
     "Premise",
     "PrimarySourceDetails",
     "Provenance",
+    "dependency_edges",
+    "find_dependency_cycle",
     "group_epistemic_items",
     "new_epistemic_item_id",
     "parse_epistemic_item",

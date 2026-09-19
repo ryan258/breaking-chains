@@ -17,11 +17,15 @@ from forge.domain.epistemics import (
     ExploratoryItem,
     PrimarySourceDetails,
 )
+from forge.domain.investigation import DEPTH_POLICIES
 from forge.gateways.model import ModelMessage
 from forge.persistence.metadata import InvestigationRecord, LocalSourceReference
 
 _ALLOWED_SUFFIXES = frozenset({".txt", ".md", ".markdown"})
 _DEFAULT_MAX_SOURCE_BYTES = 1024 * 1024
+# Per-call input ceiling. The 1 MB import limit bounds what may be stored, not
+# what may be sent to six roles; this bounds the prompt itself.
+_DEFAULT_MAX_SOURCE_CHARS_PER_CALL = 40_000
 
 
 class SourceImportError(ValueError):
@@ -92,8 +96,12 @@ def import_local_source(
     return ImportedSource(reference=reference, content=content)
 
 
-def source_messages_for_record(record: InvestigationRecord) -> tuple[ModelMessage, ...]:
-    """Load approved sources as clearly delimited user data for a model request."""
+def source_messages_for_record(
+    record: InvestigationRecord,
+    *,
+    max_chars_per_source: int = _DEFAULT_MAX_SOURCE_CHARS_PER_CALL,
+) -> tuple[ModelMessage, ...]:
+    """Load approved sources as clearly delimited, size-bounded user data."""
 
     recorded_approval = any(
         decision.prompt.kind is DecisionKind.SOURCE_CONSENT
@@ -109,11 +117,15 @@ def source_messages_for_record(record: InvestigationRecord) -> tuple[ModelMessag
         imported = import_local_source(Path(reference.path))
         if imported.reference.sha256 != reference.sha256:
             raise SourceIntegrityError("Local source changed since consent was recorded.")
+        content = imported.content
+        truncated = len(content) > max_chars_per_source
         payload = json.dumps(
             {
                 "path": reference.path,
                 "sha256": reference.sha256,
-                "content": imported.content,
+                "content": content[:max_chars_per_source],
+                "truncated": truncated,
+                "total_characters": len(content),
             },
             ensure_ascii=False,
         )
@@ -131,15 +143,60 @@ def source_messages_for_record(record: InvestigationRecord) -> tuple[ModelMessag
     return tuple(messages)
 
 
-def model_visible_epistemic_items(record: InvestigationRecord) -> tuple[EpistemicItem, ...]:
-    """Exclude declined local-source identities and anything derived from them."""
+def reasoning_context(record: InvestigationRecord) -> dict[str, object]:
+    """Assemble the consent-filtered user direction every downstream role must see.
 
+    A focus, a correction, or a standing challenge that is stored but never sent
+    is not direction; this is the one place that turns recorded intent into the
+    request body.
+    """
+
+    policy = DEPTH_POLICIES[record.workflow.depth]
+    active_ids = {item.id for item in record.active_epistemic_items}
+    statements = {item.id: item.statement for item in record.epistemic_items}
+    return {
+        "seed": record.seed,
+        "selected_focus": record.selected_focus,
+        "user_constraints_and_corrections": list(record.unresolved_questions),
+        "prior_conclusions": [
+            reference.model_dump(mode="json") for reference in record.prior_references
+        ],
+        "standing_challenges": [
+            challenge.model_dump(mode="json")
+            for challenge in record.skeptical_challenges
+            if challenge.target_id in active_ids
+        ],
+        # The work a revision cycle exists to do. Retirement removes exactly the
+        # hypothesis whose challenge the next synthesis has to answer, so the
+        # challenge travels with a copy of what it criticised.
+        "outstanding_revision_tasks": [
+            {
+                "retired_item_id": challenge.target_id,
+                "retired_statement": statements.get(challenge.target_id, ""),
+                "challenge": challenge.challenge,
+                "disposition": challenge.disposition.value,
+                "rationale": challenge.rationale,
+            }
+            for challenge in record.skeptical_challenges
+            if challenge.target_id in set(record.superseded_item_ids)
+        ],
+        "retired_item_ids": list(record.superseded_item_ids),
+        "depth_mode": record.workflow.depth.value,
+        "requested_candidate_count": policy.candidate_targets,
+        "requested_alternative_count": policy.alternative_targets,
+    }
+
+
+def model_visible_epistemic_items(record: InvestigationRecord) -> tuple[EpistemicItem, ...]:
+    """Exclude retired items, declined local sources, and anything derived from them."""
+
+    items = record.active_epistemic_items
     if record.source_transmission_approved:
-        return record.epistemic_items
+        return items
     declined_paths = {source.path for source in record.source_references}
     excluded_ids = {
         item.id
-        for item in record.epistemic_items
+        for item in items
         if isinstance(item, Evidence)
         and isinstance(item.details, PrimarySourceDetails)
         and item.details.source_reference in declined_paths
@@ -147,7 +204,7 @@ def model_visible_epistemic_items(record: InvestigationRecord) -> tuple[Epistemi
     changed = True
     while changed:
         changed = False
-        for item in record.epistemic_items:
+        for item in items:
             if item.id in excluded_ids:
                 continue
             local_dependencies: tuple[str, ...] = ()
@@ -163,7 +220,7 @@ def model_visible_epistemic_items(record: InvestigationRecord) -> tuple[Epistemi
             if excluded_ids.intersection((*local_dependencies, *linked_ids)):
                 excluded_ids.add(item.id)
                 changed = True
-    return tuple(item for item in record.epistemic_items if item.id not in excluded_ids)
+    return tuple(item for item in items if item.id not in excluded_ids)
 
 
 __all__ = [
@@ -172,5 +229,6 @@ __all__ = [
     "SourceIntegrityError",
     "import_local_source",
     "model_visible_epistemic_items",
+    "reasoning_context",
     "source_messages_for_record",
 ]

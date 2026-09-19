@@ -17,8 +17,11 @@ from forge.domain.epistemics import (
     DerivedClaim,
     EpistemicItem,
     ExploratoryItem,
+    ExploratoryType,
     NonEmptyText,
     OptionalText,
+    dependency_edges,
+    find_dependency_cycle,
 )
 from forge.domain.identifiers import EpistemicItemId, InvestigationId
 from forge.domain.investigation import InvestigationWorkflow, WorkflowStage
@@ -51,6 +54,66 @@ class LocalSourceReference(MetadataModel):
         return value
 
 
+class ExecutionMode(StrEnum):
+    """Which specialist implementation last produced content for a record."""
+
+    LIVE = "live"
+    PREVIEW = "preview"
+    # Records written before execution mode was tracked, whose history does not
+    # establish an origin. Guessing either way would mislabel real work.
+    UNKNOWN = "unknown"
+
+
+class ActionStatus(StrEnum):
+    """What the user decided about the proposed action."""
+
+    PROPOSED = "proposed"
+    ACCEPTED = "accepted"
+    DEFERRED = "deferred"
+    REJECTED = "rejected"
+
+
+class ApprovalBatch(MetadataModel):
+    """One approved live batch, snapshotted so later settings cannot change it."""
+
+    id: NonEmptyText
+    receipts_at_start: int = Field(ge=0)
+    max_calls: int = Field(ge=1)
+    max_output_tokens_per_call: int = Field(ge=1)
+
+
+class RevisionCycle(MetadataModel):
+    """One skeptical verdict that retired work, and where its replacements begin.
+
+    `items_before` is how many epistemic items the record already held when the
+    retirement happened. Without it, a hypothesis that merely survived the same
+    review is indistinguishable from one synthesized to replace a retired peer.
+    """
+
+    retired_item_ids: tuple[EpistemicItemId, ...] = Field(min_length=1)
+    items_before: int = Field(ge=0)
+    # Whether the depth still allowed sending the retirement back for rework.
+    # A retirement with no affordable rework can never gain a replacement.
+    reworked: bool
+
+
+class PriorReference(MetadataModel):
+    """One explicitly selected conclusion carried over from an earlier record.
+
+    A conclusion without its origin, confidence, and review outcome is not a
+    conclusion; it is a sentence. All three travel with it so a later
+    investigation cannot mistake synthetic or unaccepted material for a finding.
+    """
+
+    investigation_id: InvestigationId
+    item_id: OptionalText = None
+    kind: NonEmptyText
+    statement: NonEmptyText
+    execution_mode: ExecutionMode = ExecutionMode.UNKNOWN
+    confidence: OptionalText = None
+    status: OptionalText = None
+
+
 class ChallengeDisposition(StrEnum):
     """Outcome of a skeptical challenge."""
 
@@ -72,6 +135,10 @@ class ActionProposal(MetadataModel):
     """The smallest informative test or practical next action."""
 
     statement: NonEmptyText
+    # Application-owned: which surviving hypotheses this action is bound to, and
+    # whether the statement is still the one the model wrote.
+    hypothesis_ids: tuple[EpistemicItemId, ...] = ()
+    authored_by: Literal["model", "user"] = "model"
     procedure: OptionalText = None
     expected_observation: NonEmptyText
     disconfirming_observation: NonEmptyText
@@ -99,8 +166,64 @@ class InvestigationRecord(MetadataModel):
     model_receipts: tuple[ModelReceipt, ...] = ()
     skeptical_challenges: tuple[SkepticalChallenge, ...] = ()
     skeptical_revision_cycles: int = Field(default=0, ge=0)
+    # Items retired by an executed revision cycle. They stay in the record as
+    # history but never support later claims or reach a model again.
+    superseded_item_ids: tuple[EpistemicItemId, ...] = ()
+    revision_cycles: tuple[RevisionCycle, ...] = ()
     selected_action: ActionProposal | None = None
+    action_status: ActionStatus = ActionStatus.PROPOSED
     unresolved_questions: tuple[NonEmptyText, ...] = ()
+    execution_mode: ExecutionMode = ExecutionMode.PREVIEW
+    approval_batch: ApprovalBatch | None = None
+    prior_references: tuple[PriorReference, ...] = ()
+
+    @property
+    def active_epistemic_items(self) -> tuple[EpistemicItem, ...]:
+        """Items that may still support reasoning in this record."""
+
+        superseded = set(self.superseded_item_ids)
+        return tuple(item for item in self.epistemic_items if item.id not in superseded)
+
+    @property
+    def active_hypotheses(self) -> tuple[ExploratoryItem, ...]:
+        """Hypotheses that have not been retired by a revision cycle."""
+
+        return tuple(
+            item
+            for item in self.active_epistemic_items
+            if isinstance(item, ExploratoryItem)
+            and item.exploratory_type is ExploratoryType.HYPOTHESIS
+        )
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_untracked_history(cls, data: object) -> object:
+        """Infer fields added after a record was written, from its own history.
+
+        Applying a new default to an old record rewrites history: a live
+        investigation would start describing itself as synthetic. These fields
+        are inferred from recorded receipts and decisions instead, and stay
+        unknown where the history cannot settle it.
+        """
+
+        if not isinstance(data, dict) or "workflow" not in data:
+            return data
+        if "execution_mode" in data and not (
+            "action_status" not in data and data.get("selected_action") is not None
+        ):
+            return data
+        migrated = dict(data)  # never mutate the caller's payload
+        if "execution_mode" not in migrated:
+            if migrated.get("model_receipts"):
+                migrated["execution_mode"] = ExecutionMode.LIVE
+            elif migrated.get("live_execution_approved"):
+                # Approved, but nothing ran: the origin is genuinely unsettled.
+                migrated["execution_mode"] = ExecutionMode.UNKNOWN
+            else:
+                migrated["execution_mode"] = ExecutionMode.PREVIEW
+        if "action_status" not in migrated and migrated.get("selected_action") is not None:
+            migrated["action_status"] = _recorded_action_status(migrated.get("decisions") or ())
+        return migrated
 
     @model_validator(mode="after")
     def validate_canonical_record(self) -> "InvestigationRecord":
@@ -155,17 +278,71 @@ class InvestigationRecord(MetadataModel):
                 local_references = item.based_on
             if not set(local_references).issubset(item_id_set):
                 raise ValueError("item references an unknown local epistemic item")
+        if cycle := find_dependency_cycle(self.epistemic_items):
+            raise ValueError(f"derivation graph contains a cycle: {' -> '.join(cycle)}")
         challenge_targets = {challenge.target_id for challenge in self.skeptical_challenges}
         if not challenge_targets.issubset(item_ids):
             raise ValueError("skeptical challenges must target an item in the record")
+        if not set(self.superseded_item_ids).issubset(item_id_set):
+            raise ValueError("superseded identifiers must name an item in the record")
+        if len(self.superseded_item_ids) != len(set(self.superseded_item_ids)):
+            raise ValueError("superseded identifiers must be unique")
+        superseded = set(self.superseded_item_ids)
+        for item in self.epistemic_items:
+            if item.id in superseded:
+                continue
+            if superseded.intersection(dependency_edges(item)):
+                raise ValueError("an active item cannot depend on a superseded item")
+        if self.selected_action is not None and not set(
+            self.selected_action.hypothesis_ids
+        ).issubset(item_id_set - superseded):
+            raise ValueError("an action must be bound to surviving hypotheses")
+        if self.approval_batch is not None and self.approval_batch.receipts_at_start > len(
+            self.model_receipts
+        ):
+            raise ValueError("an approval batch cannot start after the receipts it counts")
+        for cycle in self.revision_cycles:
+            if not set(cycle.retired_item_ids).issubset(superseded):
+                raise ValueError("a revision cycle must retire items the record marks superseded")
+            if cycle.items_before > len(self.epistemic_items):
+                raise ValueError("a revision cycle cannot begin after the items it precedes")
         return self
+
+
+def _recorded_action_status(decisions: object) -> str:
+    """Read the action outcome out of the decision the user actually answered."""
+
+    letters = {
+        ChoiceLetter.A: ActionStatus.ACCEPTED,
+        ChoiceLetter.B: ActionStatus.DEFERRED,
+        ChoiceLetter.C: ActionStatus.REJECTED,
+        ChoiceLetter.D: ActionStatus.PROPOSED,
+        ChoiceLetter.E: ActionStatus.ACCEPTED,
+    }
+    status = ActionStatus.PROPOSED
+    for decision in decisions if isinstance(decisions, list | tuple) else ():
+        attempt = (
+            DecisionAttempt.model_validate(decision) if isinstance(decision, dict) else decision
+        )
+        if (
+            isinstance(attempt, DecisionAttempt)
+            and attempt.prompt.kind is DecisionKind.ACTION_CHECKPOINT
+            and attempt.selection is not None
+        ):
+            status = letters[attempt.selection.letter]
+    return status
 
 
 __all__ = [
     "ActionProposal",
+    "ActionStatus",
+    "ApprovalBatch",
     "ChallengeDisposition",
+    "ExecutionMode",
     "InvestigationId",
     "InvestigationRecord",
     "LocalSourceReference",
+    "PriorReference",
+    "RevisionCycle",
     "SkepticalChallenge",
 ]

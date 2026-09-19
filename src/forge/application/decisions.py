@@ -162,6 +162,20 @@ def depth_mode_prompt(*, default_depth: str) -> DecisionPrompt:
     )
 
 
+def parse_custom_depth(custom_answer: str | None) -> str | None:
+    """Read a depth name out of a free-text answer, or return None.
+
+    Empty, whitespace-only, and malformed answers all return None; indexing the
+    first word of an empty string is how the UI used to crash.
+    """
+
+    words = (custom_answer or "").split()
+    if not words:
+        return None
+    candidate = words[0].strip(".,:;!?").lower()
+    return candidate if candidate in {"quick", "standard", "deep"} else None
+
+
 def pause_resume_prompt(*, investigation_id: str) -> DecisionPrompt:
     """Require an A-E choice before a deterministic saved run resumes."""
 
@@ -249,6 +263,7 @@ __all__ = [
     "depth_mode_prompt",
     "local_continuation_prompt",
     "normalize_choice",
+    "parse_custom_depth",
     "pause_resume_prompt",
     "submit_decision",
 ]

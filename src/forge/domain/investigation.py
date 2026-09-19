@@ -1,5 +1,6 @@
 """Immutable investigation workflow and legal state transitions."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
@@ -18,6 +19,38 @@ class DepthMode(StrEnum):
     QUICK = "quick"
     STANDARD = "standard"
     DEEP = "deep"
+
+
+@dataclass(frozen=True, slots=True)
+class DepthPolicy:
+    """What a depth mode actually changes about the reasoning requested."""
+
+    candidate_targets: int
+    alternative_targets: int
+    max_skeptical_revisions: int
+    retrieve_prior_conclusions: bool
+
+
+DEPTH_POLICIES: dict[DepthMode, DepthPolicy] = {
+    DepthMode.QUICK: DepthPolicy(
+        candidate_targets=2,
+        alternative_targets=1,
+        max_skeptical_revisions=0,
+        retrieve_prior_conclusions=False,
+    ),
+    DepthMode.STANDARD: DepthPolicy(
+        candidate_targets=3,
+        alternative_targets=2,
+        max_skeptical_revisions=1,
+        retrieve_prior_conclusions=True,
+    ),
+    DepthMode.DEEP: DepthPolicy(
+        candidate_targets=5,
+        alternative_targets=3,
+        max_skeptical_revisions=3,
+        retrieve_prior_conclusions=True,
+    ),
+}
 
 
 class WorkflowStage(StrEnum):
@@ -229,7 +262,9 @@ class InvestigationWorkflow(WorkflowModel):
 
 
 __all__ = [
+    "DEPTH_POLICIES",
     "DepthMode",
+    "DepthPolicy",
     "InvestigationWorkflow",
     "LEGAL_TRANSITIONS",
     "WorkflowEvent",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 from datetime import UTC, datetime
 from time import monotonic
@@ -23,6 +24,13 @@ from forge.gateways.model import (
     ModelUsage,
 )
 from forge.observability.trace import TraceWriter
+
+try:  # pragma: no cover - packaging metadata is absent in a plain source tree
+    from importlib.metadata import version as _package_version
+
+    _APP_VERSION = _package_version("first-principles-forge")
+except Exception:  # pragma: no cover
+    _APP_VERSION = "unknown"
 
 
 class _ProviderMessage(BaseModel):
@@ -278,6 +286,8 @@ class OpenRouterGateway:
         failure_message: str,
         event: str = "model_call_failed",
     ) -> ModelResult:
+        if usage == ModelUsage():
+            usage = ModelUsage(is_known=False)
         receipt = self._receipt_and_artifact(
             request=request,
             payload=payload,
@@ -328,6 +338,11 @@ class OpenRouterGateway:
         return ModelReceipt(
             role=request.role,
             model=request.model,
+            call_id=request.call_id,
+            output_schema_sha256=hashlib.sha256(
+                json.dumps(request.output_schema, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest(),
+            app_version=_APP_VERSION,
             started_at=started_at,
             finished_at=finished_at,
             duration_ms=duration_ms,

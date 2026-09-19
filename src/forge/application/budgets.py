@@ -1,6 +1,7 @@
 """Hard depth budgets and the explicit live-execution confirmation contract."""
 
 from dataclasses import dataclass
+from uuid import uuid4
 
 from forge.application.decisions import (
     ChoiceLetter,
@@ -9,6 +10,7 @@ from forge.application.decisions import (
     DecisionPrompt,
 )
 from forge.domain.investigation import DepthMode
+from forge.persistence.metadata import ApprovalBatch
 
 
 class BudgetExceeded(RuntimeError):
@@ -117,9 +119,52 @@ def live_run_confirmation_prompt(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ApprovalScope:
+    """The question shown and the allowance answering it grants, as one value.
+
+    Reading configuration again at submission time is how a user can be shown an
+    eight-call ceiling and have eighty persisted. Both halves are built from one
+    budget read here, so the displayed numbers are the numbers that bind.
+    """
+
+    prompt: DecisionPrompt
+    batch: ApprovalBatch
+
+
+def live_approval_scope(
+    *,
+    investigation_id: str,
+    depth: DepthMode,
+    budget: DepthBudget,
+    source_attached: bool,
+    resuming: bool = False,
+    receipts_at_start: int = 0,
+) -> ApprovalScope:
+    """Build the confirmation question and its allowance from one budget."""
+
+    return ApprovalScope(
+        prompt=live_run_confirmation_prompt(
+            investigation_id=investigation_id,
+            depth=depth,
+            budget=budget,
+            source_attached=source_attached,
+            resuming=resuming,
+        ),
+        batch=ApprovalBatch(
+            id=f"{investigation_id}-batch-{uuid4().hex[:12]}",
+            receipts_at_start=receipts_at_start,
+            max_calls=budget.max_calls,
+            max_output_tokens_per_call=budget.max_output_tokens_per_call,
+        ),
+    )
+
+
 __all__ = [
+    "ApprovalScope",
     "BudgetExceeded",
     "BudgetPolicy",
     "DepthBudget",
+    "live_approval_scope",
     "live_run_confirmation_prompt",
 ]
