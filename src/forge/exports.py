@@ -15,8 +15,22 @@ from forge.domain.epistemics import (
     Premise,
     group_epistemic_items,
 )
-from forge.persistence.markdown import key_findings, render_record
-from forge.persistence.metadata import ChallengeDisposition, InvestigationRecord
+from forge.domain.investigation import WorkflowStage
+from forge.persistence.markdown import (
+    CHALLENGE_LABELS,
+    VERIFICATION_LABELS,
+    RevisionState,
+    key_findings,
+    progress_summary,
+    render_record,
+    replacement_state,
+    revision_state,
+)
+from forge.persistence.metadata import (
+    ChallengeDisposition,
+    ExecutionMode,
+    InvestigationRecord,
+)
 
 
 class ExportFormat(StrEnum):
@@ -30,11 +44,21 @@ class ExportFormat(StrEnum):
     @property
     def label(self) -> str:
         return {
-            ExportFormat.MARKDOWN: "Markdown",
-            ExportFormat.HTML: "HTML",
-            ExportFormat.KIDS_HTML: "HTML for kids",
-            ExportFormat.TEXT: "Plain text",
+            ExportFormat.MARKDOWN: "Markdown (full archive)",
+            ExportFormat.HTML: "HTML report (shareable)",
+            ExportFormat.KIDS_HTML: "HTML for kids (shareable)",
+            ExportFormat.TEXT: "Plain text (full archive)",
         }[self]
+
+    @property
+    def includes_local_metadata(self) -> bool:
+        """Whether this format carries local paths, decisions, and receipt paths.
+
+        Metadata tucked into an appendix is still shared data, so the reports
+        that people hand to others leave it out entirely.
+        """
+
+        return self in {ExportFormat.MARKDOWN, ExportFormat.TEXT}
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,11 +370,11 @@ def export_record(record: InvestigationRecord, export_format: ExportFormat) -> E
         extension = "md"
         mime_type = "text/markdown"
     elif export_format is ExportFormat.HTML:
-        text = _html_document(record, canonical_markdown)
+        text = _html_document(record)
         extension = "html"
         mime_type = "text/html"
     elif export_format is ExportFormat.KIDS_HTML:
-        text = _kids_html_document(record, canonical_markdown)
+        text = _kids_html_document(record)
         extension = "kids.html"
         mime_type = "text/html"
     else:
@@ -364,7 +388,7 @@ def export_record(record: InvestigationRecord, export_format: ExportFormat) -> E
     )
 
 
-def _html_document(record: InvestigationRecord, canonical_markdown: str) -> str:
+def _html_document(record: InvestigationRecord) -> str:
     title = html.escape(f"Investigation: {record.seed}", quote=True)
     seed = _escape(record.seed)
     focus = _escape(record.selected_focus or "Focus not selected")
@@ -372,20 +396,42 @@ def _html_document(record: InvestigationRecord, canonical_markdown: str) -> str:
         "The investigation has not reached synthesis; no executive findings are available yet.",
     )
     groups = group_epistemic_items(record.epistemic_items)
-    canonical = html.escape(canonical_markdown, quote=False)
+    superseded = frozenset(record.superseded_item_ids)
+    labels = source_labels(record)
     premise_section = _item_group(
-        "Premises", groups.premises, "Explicit assumptions adopted for this case."
+        "Premises",
+        groups.premises,
+        "Explicit assumptions adopted for this case.",
+        superseded,
+        labels,
     )
     evidence_section = _item_group(
-        "Evidence", groups.evidence, "Inspectable inputs and their provenance."
+        "Evidence",
+        groups.evidence,
+        "Inspectable inputs and their provenance.",
+        superseded,
+        labels,
     )
     claim_section = _item_group(
-        "Derived claims", groups.claims, "Conclusions derived from named dependencies."
+        "Derived claims",
+        groups.claims,
+        "Conclusions derived from named dependencies.",
+        superseded,
+        labels,
     )
     exploratory_section = _item_group(
         "Hypotheses and connections",
         groups.exploratory,
         "Exploratory ideas, not evidence.",
+        superseded,
+        labels,
+    )
+    preview_banner = (
+        '<section class="report-section"><p class="empty-state"><strong>Preview run.</strong> '
+        "The reasoning in this report was produced by local synthetic specialists, not by a "
+        "model. It is not a finding.</p></section>"
+        if record.execution_mode is ExecutionMode.PREVIEW
+        else ""
     )
     return f"""<!doctype html>
 <html lang="en">
@@ -406,12 +452,12 @@ def _html_document(record: InvestigationRecord, canonical_markdown: str) -> str:
       <p class="cover-focus">{focus}</p>
       <dl class="report-metadata" aria-label="Report metadata">
         <div class="case-id"><dt>Case ID</dt><dd>{_escape(record.id)}</dd></div>
-        <div><dt>Status</dt><dd>{_escape(record.workflow.status.value.title())}</dd></div>
+        <div><dt>Progress</dt><dd>{_escape(progress_summary(record))}</dd></div>
         <div><dt>Stage</dt><dd>{_escape(_label(record.workflow.stage.value))}</dd></div>
         <div><dt>Updated</dt><dd>{record.workflow.updated_at:%B %d, %Y}</dd></div>
       </dl>
     </header>
-
+    {preview_banner}
     <section class="executive-summary" aria-labelledby="executive-summary-title">
       <div class="section-number">01</div>
       <div class="section-content">
@@ -449,19 +495,20 @@ def _html_document(record: InvestigationRecord, canonical_markdown: str) -> str:
       <p>This report keeps premises, evidence, derived claims, and exploratory ideas visibly
       separate. Confidence labels communicate uncertainty; they do not change an item’s
       epistemic category.</p>
+      <p>This is a shareable report. Local file paths, the full decision history, and
+      model-call receipt paths are deliberately omitted; a supplied source appears as a
+      numbered label rather than its location on disk. Export the Markdown archive when the
+      complete, resumable record is what should be handed over.</p>
       <div class="method-stats">
         <div><strong>{len(record.source_references)}</strong><span>Local sources</span></div>
         <div><strong>{len(record.epistemic_items)}</strong><span>Reasoning items</span></div>
         <div><strong>{len(record.skeptical_challenges)}</strong><span>Challenges</span></div>
-        <div><strong>{len(record.model_receipts)}</strong><span>Model receipts</span></div>
+        <div><strong>{len(record.superseded_item_ids)}</strong>
+        <span>Retired from use{
+        "" if revision_state(record) is RevisionState.NONE else f" ({revision_state(record).value})"
+    }</span></div>
+        <div><strong>{record.skeptical_revision_cycles}</strong><span>Revision cycles</span></div>
       </div>
-    </section>
-
-    <section class="canonical-appendix" aria-labelledby="appendix-title">
-      <h2 class="appendix-title" id="appendix-title">
-      Machine-readable record and canonical Markdown</h2>
-      <p>The following lossless record remains the source used to resume and rebuild indexes.</p>
-      <pre>{canonical}</pre>
     </section>
 
     <footer>
@@ -476,6 +523,36 @@ def _html_document(record: InvestigationRecord, canonical_markdown: str) -> str:
 
 def _escape(value: object) -> str:
     return html.escape(str(value), quote=True)
+
+
+# A shareable report must not carry the filesystem it was made on. Escaping
+# stops markup injection; it does nothing about private metadata.
+_PATH_MARKERS = re.compile(r"(^~)|(^[A-Za-z]:[\\/])|[\\/]")
+_WITHHELD = "local path withheld from the shareable report"
+
+
+def source_labels(record: InvestigationRecord) -> dict[str, str]:
+    """Give every recorded local source a stable label that is not its path."""
+
+    return {
+        source.path: f"Local source {index}"
+        for index, source in enumerate(record.source_references, start=1)
+    }
+
+
+def shareable_location(value: str | None, labels: dict[str, str]) -> str | None:
+    """Replace a filesystem location with a logical label, or withhold it.
+
+    A recorded source becomes its label so the reference stays followable. Any
+    other path-shaped value is withheld outright rather than trusted to a
+    heuristic, since the cost of guessing wrong is disclosing someone's disk.
+    """
+
+    if value is None:
+        return None
+    if value in labels:
+        return labels[value]
+    return _WITHHELD if _PATH_MARKERS.search(value) else value
 
 
 def _label(value: str) -> str:
@@ -493,8 +570,14 @@ def _finding_list(findings: tuple[str, ...]) -> str:
     )
 
 
-def _item_group(title: str, items: Sequence[EpistemicItem], description: str) -> str:
-    cards = "".join(_item_card(item) for item in items)
+def _item_group(
+    title: str,
+    items: Sequence[EpistemicItem],
+    description: str,
+    superseded: frozenset[str] = frozenset(),
+    labels: dict[str, str] | None = None,
+) -> str:
+    cards = "".join(_item_card(item, superseded, labels) for item in items)
     if not cards:
         cards = '<p class="empty-state">No items recorded.</p>'
     return f"""<section class="analysis-group">
@@ -503,39 +586,90 @@ def _item_group(title: str, items: Sequence[EpistemicItem], description: str) ->
     </section>"""
 
 
-def _item_card(item: EpistemicItem) -> str:
+def _id_links(ids: Sequence[str]) -> str:
+    """Link each referenced id to its own card so a reader can follow the chain."""
+
+    return ", ".join(f'<a href="#{_escape(item_id)}">{_escape(item_id)}</a>' for item_id in ids)
+
+
+def _item_card(
+    item: EpistemicItem,
+    superseded: frozenset[str] = frozenset(),
+    labels: dict[str, str] | None = None,
+) -> str:
+    labels = labels or {}
     confidence = item.uncertainty.level.value
     subtype = item.category
-    provenance = ""
-    trace = ""
+    details: list[str] = []
     if isinstance(item, Evidence):
         subtype = item.details.evidence_type
-        provenance = (
-            f'<p class="provenance"><strong>Source:</strong> {_escape(item.provenance.origin)}</p>'
+        details.append(
+            f"<p><strong>Verification:</strong> {_escape(VERIFICATION_LABELS[item.verification])}"
+            "</p>"
         )
+        details.append(
+            '<p class="provenance"><strong>Source:</strong> '
+            f"{_escape(shareable_location(item.provenance.origin, labels))}</p>"
+        )
+        if item.provenance.locator:
+            details.append(
+                "<p><strong>Locator:</strong> "
+                f"{_escape(shareable_location(item.provenance.locator, labels))}</p>"
+            )
+        for field_name, value in item.details.model_dump(mode="json").items():
+            if field_name != "evidence_type" and value is not None:
+                details.append(
+                    f"<p><strong>{_escape(_label(field_name))}:</strong> "
+                    f"{_escape(shareable_location(str(value), labels))}</p>"
+                )
     elif isinstance(item, Premise):
-        provenance = f'<p class="provenance"><strong>Origin:</strong> {_escape(item.origin)}</p>'
+        details.append(
+            '<p class="provenance"><strong>Origin:</strong> '
+            f"{_escape(shareable_location(item.origin, labels))}</p>"
+        )
     elif isinstance(item, DerivedClaim):
-        trace = (
-            f'<p class="trace"><strong>Depends on:</strong> '
-            f"{_escape(', '.join(item.dependencies))}</p>"
+        details.append(
+            f'<p class="trace"><strong>Depends on:</strong> {_id_links(item.dependencies)}</p>'
+        )
+        details.append(f"<p><strong>Derivation:</strong> {_escape(item.derivation)}</p>")
+        details.append(
+            '<p class="provenance"><strong>Source:</strong> '
+            f"{_escape(shareable_location(item.provenance.origin, labels))}</p>"
         )
     elif isinstance(item, ExploratoryItem):
         subtype = item.exploratory_type.value
         if item.based_on:
-            trace = (
-                f'<p class="trace"><strong>Based on:</strong> '
-                f"{_escape(', '.join(item.based_on))}</p>"
+            details.append(
+                f'<p class="trace"><strong>Based on:</strong> {_id_links(item.based_on)}</p>'
             )
-    return f"""<article class="analysis-item">
+        details.append(
+            '<p class="provenance"><strong>Source:</strong> '
+            f"{_escape(shareable_location(item.provenance.origin, labels))}</p>"
+        )
+    if item.links:
+        rendered = ", ".join(
+            f"{_escape(link.kind.value)} "
+            + (
+                f"{_escape(link.target_investigation_id)}/{_escape(link.target_id)} "
+                "(external, unresolved)"
+                if link.target_investigation_id
+                else f'<a href="#{_escape(link.target_id)}">{_escape(link.target_id)}</a>'
+            )
+            for link in item.links
+        )
+        details.append(f"<p><strong>Relationships:</strong> {rendered}</p>")
+    retired = '<span class="item-type">Retired by review</span>' if item.id in superseded else ""
+    return f"""<article class="analysis-item" id="{_escape(item.id)}">
       <div class="item-meta">
         <span class="item-type">{_escape(_label(subtype))}</span>
         <span class="confidence confidence-{_escape(confidence)}">
         {_escape(confidence.title())} confidence</span>
+        {retired}
       </div>
       <h4>{_escape(item.statement)}</h4>
       <p class="rationale">{_escape(item.uncertainty.rationale)}</p>
-      {provenance}{trace}
+      <p class="item-id"><code>{_escape(item.id)}</code></p>
+      {"".join(details)}
     </article>"""
 
 
@@ -544,15 +678,32 @@ def _action_section(record: InvestigationRecord) -> str:
     if action is None:
         body = '<p class="empty-state">No action has been selected.</p>'
     else:
+        cells = [
+            ("Decision", record.action_status.value.title()),
+            ("Written by", action.authored_by.title()),
+            ("Procedure", action.procedure or "No procedure was recorded."),
+            ("Expected signal", action.expected_observation),
+            ("Disconfirming signal", action.disconfirming_observation),
+            ("Cost", action.cost),
+            ("Risk", action.risk),
+            ("Stop when", action.stopping_condition),
+            (
+                "Reproducibility",
+                action.reproducibility_needs or "No reproducibility needs were recorded.",
+            ),
+        ]
+        grid = "".join(
+            f"<div><span>{_escape(title)}</span><p>{_escape(value)}</p></div>"
+            for title, value in cells
+        )
+        tested = (
+            f"<div><span>Tests hypotheses</span><p>{_id_links(action.hypothesis_ids)}</p></div>"
+            if action.hypothesis_ids
+            else "<div><span>Tests hypotheses</span><p>None recorded.</p></div>"
+        )
         body = f"""<div class="recommendation-callout">
           <h3>{_escape(action.statement)}</h3>
-          <div class="recommendation-grid">
-            <div><span>Expected signal</span><p>{_escape(action.expected_observation)}</p></div>
-            <div><span>Disconfirming signal</span>
-            <p>{_escape(action.disconfirming_observation)}</p></div>
-            <div><span>Cost</span><p>{_escape(action.cost)}</p></div>
-            <div><span>Risk</span><p>{_escape(action.risk)}</p></div>
-          </div>
+          <div class="recommendation-grid">{grid}{tested}</div>
         </div>"""
     return f"""<section class="report-section recommendation"
       aria-labelledby="recommendation-title">
@@ -565,12 +716,22 @@ def _action_section(record: InvestigationRecord) -> str:
 
 
 def _challenge_section(record: InvestigationRecord) -> str:
+    superseded = frozenset(record.superseded_item_ids)
     challenges = (
         "".join(
             f"""<article class="challenge-card">
-          <span>{_escape(challenge.disposition.value.title())}</span>
+          <span>{_escape(CHALLENGE_LABELS[challenge.disposition])} &middot;
+          {
+                _escape(
+                    "target retired from use; "
+                    f"{replacement_state(record, challenge.target_id).value}"
+                    if challenge.target_id in superseded
+                    else "target still stands; no revision was performed"
+                )
+            }</span>
           <h3>{_escape(challenge.challenge)}</h3>
           <p>{_escape(challenge.rationale)}</p>
+          <p><strong>Target:</strong> {_id_links((challenge.target_id,))}</p>
         </article>"""
             for challenge in record.skeptical_challenges
         )
@@ -759,10 +920,12 @@ _KID_CONFIDENCE = {
     ConfidenceLevel.LOW: "Just guessing",
 }
 
+# What the reviewer decided — never what the case did about it. The rework is
+# reported separately, because recommending a change is not making one.
 _KID_DISPOSITION = {
-    ChallengeDisposition.RETAIN: "Survived!",
-    ChallengeDisposition.REVISE: "Changed a bit",
-    ChallengeDisposition.REJECT: "Tossed out",
+    ChallengeDisposition.RETAIN: "Survived the test!",
+    ChallengeDisposition.REVISE: "Needs a change",
+    ChallengeDisposition.REJECT: "The robot said no",
 }
 
 
@@ -773,29 +936,54 @@ def _kid_section(title: str, body: str, class_name: str = "") -> str:
     </section>"""
 
 
-def _kid_card(item: EpistemicItem) -> str:
+def _kid_card(
+    item: EpistemicItem,
+    superseded: frozenset[str] = frozenset(),
+    labels: dict[str, str] | None = None,
+) -> str:
+    labels = labels or {}
     level = item.uncertainty.level
     extra = ""
+    kind_badge = ""
     if isinstance(item, Evidence):
-        extra = f"<strong>Where it came from:</strong> {_escape(item.provenance.origin)}"
+        # Confidence and evidence type are different things; collapsing a typed
+        # measurement into "just guessing" loses the part that matters.
+        kind_badge = f'<span class="kid-badge">{_escape(_label(item.details.evidence_type))}</span>'
+        extra = (
+            "<strong>Where it came from:</strong> "
+            f"{_escape(shareable_location(item.provenance.origin, labels))}"
+        )
     elif isinstance(item, Premise):
-        extra = f"<strong>Where it came from:</strong> {_escape(item.origin)}"
+        extra = (
+            "<strong>Where it came from:</strong> "
+            f"{_escape(shareable_location(item.origin, labels))}"
+        )
     elif isinstance(item, DerivedClaim):
         extra = f"<strong>Built from:</strong> {_escape(', '.join(item.dependencies))}"
     elif isinstance(item, ExploratoryItem) and item.based_on:
         extra = f"<strong>Sparked by:</strong> {_escape(', '.join(item.based_on))}"
     if extra:
         extra = f'<p class="kid-source">{extra}</p>'
+    retired = (
+        '<span class="kid-badge">Swapped out after review</span>' if item.id in superseded else ""
+    )
     return f"""<article class="kid-card">
       <span class="kid-badge kid-badge-{_escape(level.value)}">{_KID_CONFIDENCE[level]}</span>
+      {kind_badge}{retired}
       <h4>{_escape(item.statement)}</h4>
       <p class="kid-why"><strong>Why we think so:</strong> {_escape(item.uncertainty.rationale)}</p>
       {extra}
     </article>"""
 
 
-def _kid_group(title: str, description: str, items: Sequence[EpistemicItem]) -> str:
-    cards = "".join(_kid_card(item) for item in items) or (
+def _kid_group(
+    title: str,
+    description: str,
+    items: Sequence[EpistemicItem],
+    superseded: frozenset[str] = frozenset(),
+    labels: dict[str, str] | None = None,
+) -> str:
+    cards = "".join(_kid_card(item, superseded, labels) for item in items) or (
         '<p class="kid-empty">Nothing pinned here yet.</p>'
     )
     return f"""<section class="kid-group">
@@ -828,13 +1016,32 @@ def _kid_action_section(record: InvestigationRecord) -> str:
     return _kid_section("Try this experiment", body)
 
 
+_KID_REVISION_NOTE = {
+    RevisionState.NONE: "We stopped using this idea.",
+    RevisionState.ABANDONED: "We stopped using this idea and did not get to make a new one.",
+    RevisionState.PENDING: "We stopped using this idea. We have not made a new one yet.",
+    RevisionState.SYNTHESIZED: (
+        "We stopped using this idea and made a new one. Nobody has checked the new one yet."
+    ),
+    RevisionState.REVIEWED: "We stopped using this idea, made a new one, and checked it too.",
+}
+
+
 def _kid_challenge_section(record: InvestigationRecord) -> str:
+    superseded = frozenset(record.superseded_item_ids)
     cards = (
         "".join(
             f"""<article class="kid-challenge">
           <span>{_KID_DISPOSITION[challenge.disposition]}</span>
           <h3>{_escape(challenge.challenge)}</h3>
           <p>{_escape(challenge.rationale)}</p>
+          <p><em>{
+                _escape(
+                    _KID_REVISION_NOTE[replacement_state(record, challenge.target_id)]
+                    if challenge.target_id in superseded
+                    else "We have not fixed this one yet."
+                )
+            }</em></p>
         </article>"""
             for challenge in record.skeptical_challenges
         )
@@ -844,7 +1051,7 @@ def _kid_challenge_section(record: InvestigationRecord) -> str:
     return _kid_section("The Prove It! test", intro + cards)
 
 
-def _kids_html_document(record: InvestigationRecord, canonical_markdown: str) -> str:
+def _kids_html_document(record: InvestigationRecord) -> str:
     title = html.escape(f"Mystery Mission: {record.seed}", quote=True)
     seed = _escape(record.seed)
     focus = _escape(record.selected_focus or "The Chief has not picked a focus yet.")
@@ -852,34 +1059,50 @@ def _kids_html_document(record: InvestigationRecord, canonical_markdown: str) ->
         "We have not reached the figuring-out part yet. Keep investigating!",
     )
     groups = group_epistemic_items(record.epistemic_items)
-    canonical = html.escape(canonical_markdown, quote=False)
+    superseded = frozenset(record.superseded_item_ids)
+    labels = source_labels(record)
+    finished = record.workflow.stage is WorkflowStage.COMPLETED
     clue_board = "".join(
         (
             _kid_group(
                 "What we assumed",
                 "The Chief wrote down our starting beliefs so we can check them.",
                 groups.premises,
+                superseded,
+                labels,
             ),
             _kid_group(
                 "Clues we collected",
                 "The Clue Collector found these — and where every one came from.",
                 groups.evidence,
+                superseded,
+                labels,
             ),
             _kid_group(
                 "Patterns we spotted",
                 "The Pattern Spotter connected the clues into findings.",
                 groups.claims,
+                superseded,
+                labels,
             ),
             _kid_group(
                 "Big ideas and guesses",
                 "The Idea Builder made these up on purpose — they are guesses, not facts!",
                 groups.exploratory,
+                superseded,
+                labels,
             ),
         )
     )
     questions = "".join(f"<li>{_escape(question)}</li>" for question in record.unresolved_questions)
     if not questions:
-        questions = '<li class="kid-empty">No leftover mysteries. Case closed!</li>'
+        # "Case closed!" on a freshly seeded record is a claim the record does
+        # not support. Say where the case actually is instead.
+        questions = '<li class="kid-empty">No leftover questions were written down' + (
+            ", and the case is finished.</li>"
+            if finished
+            else " yet — the case is still open.</li>"
+        )
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -898,7 +1121,7 @@ def _kids_html_document(record: InvestigationRecord, canonical_markdown: str) ->
       <p class="kid-focus">{focus}</p>
       <ul class="kid-facts" aria-label="Case facts">
         <li>Case {_escape(record.id)}</li>
-        <li>{_escape(_label(record.workflow.stage.value))}</li>
+        <li>{_escape(progress_summary(record))}</li>
         <li>{record.workflow.updated_at:%B %d, %Y}</li>
         <li>{len(record.epistemic_items)} clues and ideas</li>
       </ul>
@@ -909,12 +1132,19 @@ def _kids_html_document(record: InvestigationRecord, canonical_markdown: str) ->
     {_kid_challenge_section(record)}
     {_kid_section("Still a mystery", f'<ul class="kid-questions">{questions}</ul>')}
     <section class="kid-section kid-grownups">
-      <h2>For grown-ups: the whole case file</h2>
-      <p>This is the complete saved record, exactly as the Forge keeps it. It can be
-      pasted back into the Forge to reopen the case.</p>
-      <pre>{canonical}</pre>
+      <h2>For grown-ups</h2>
+      <p>This page is a shareable summary for young readers. It leaves out local file
+      paths, decision history, and model-call receipts on purpose. The complete,
+      resumable record is the Markdown archive export, which is also the only file the
+      Forge can reopen — this page cannot be pasted back in.</p>
+      <p>The ideas here came from a language model and have not been checked by anyone.
+      Treat them as starting points for a conversation, not as facts.</p>
     </section>
-    <footer>Solved with the Mystery Mission Forge — one letter at a time.</footer>
+    <footer>{
+        "Case closed with the Mystery Mission Forge."
+        if finished
+        else "Still working on it with the Mystery Mission Forge."
+    } — one letter at a time.</footer>
   </main>
 </body>
 </html>

@@ -6,17 +6,18 @@ from uuid import uuid4
 import streamlit as st
 import streamlit.components.v1 as components
 
-from forge.application.budgets import live_run_confirmation_prompt
+from forge.application.budgets import ApprovalScope, live_approval_scope
 from forge.application.decisions import (
     ChoiceLetter,
     DecisionKind,
     DecisionPrompt,
     depth_mode_prompt,
     local_continuation_prompt,
+    parse_custom_depth,
     pause_resume_prompt,
     submit_decision,
 )
-from forge.application.runtime import budget_policy, filter_records, repository
+from forge.application.runtime import budget_policy, filter_records, projection, repository
 from forge.application.source_ingestion import SourceImportError
 from forge.config import (
     ConfigurationError,
@@ -26,7 +27,7 @@ from forge.config import (
 )
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
 from forge.exports import ExportFormat, export_record
-from forge.persistence.metadata import InvestigationRecord
+from forge.persistence.metadata import ExecutionMode, InvestigationRecord
 from forge.ui.services import (
     cache_uploaded_source,
     confirm_and_resume_live,
@@ -37,7 +38,14 @@ from forge.ui.services import (
     start_investigation,
     submit_record_decision,
 )
-from forge.ui.view_models import completed_stage_labels, markdown_heading_text, review_sections
+from forge.ui.view_models import (
+    checkpoint_review,
+    completed_stage_labels,
+    markdown_heading_text,
+    markdown_inline_text,
+    review_sections,
+    status_label,
+)
 
 st.set_page_config(page_title="First-Principles Forge", page_icon="⚒", layout="wide")
 st.html(Path(__file__).parent / "assets/style.css")
@@ -51,7 +59,11 @@ _HOTKEY_SCRIPT = """
     if (doc.__forgeHotkeys) { return; }
     doc.__forgeHotkeys = true;
     doc.addEventListener("keydown", function (event) {
+        if (doc.__forgeHotkeysDisabled) { return; }
         if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+        // A held key must not fire the same choice repeatedly, and an IME
+        // composing a character is not a shortcut.
+        if (event.repeat || event.isComposing || event.keyCode === 229) { return; }
         if (event.key.length !== 1) { return; }
         const key = event.key.toUpperCase();
         if (key < "A" || key > "E") { return; }
@@ -60,7 +72,9 @@ _HOTKEY_SCRIPT = """
             active
             && (active.tagName === "INPUT"
                 || active.tagName === "TEXTAREA"
-                || active.isContentEditable)
+                || active.tagName === "SELECT"
+                || active.isContentEditable
+                || active.closest("[role='dialog'], [role='listbox'], [role='combobox']"))
         ) { return; }
         const prefix = key + " \\u2014";
         const target = Array.from(doc.querySelectorAll("button")).find(
@@ -74,6 +88,53 @@ _HOTKEY_SCRIPT = """
 })();
 </script>
 """
+
+_HOTKEY_TOGGLE_SCRIPT = """
+<script>
+window.parent.document.__forgeHotkeysDisabled = %s;
+</script>
+"""
+
+
+def _displayed_scope(
+    session_key: str,
+    record: InvestigationRecord,
+    *,
+    settings: ForgeSettings,
+) -> tuple[ApprovalScope, bool]:
+    """Return the scope shown for this question, and whether it was just built.
+
+    A click is a rerun. Rebuilding the scope on that rerun reads configuration
+    again, so the allowance persisted could be one the user never saw. It is
+    built once, retained across reruns, and rebuilt only when the record itself
+    moves underneath the question — in which case the displayed numbers no
+    longer describe what would happen, and the answer must not be accepted.
+    """
+
+    receipts = len(record.model_receipts)
+    stored = st.session_state.get(session_key)
+    if stored is not None and stored["record_id"] == record.id and stored["receipts"] == receipts:
+        return stored["scope"], False
+    scope = live_approval_scope(
+        investigation_id=record.id,
+        depth=record.workflow.depth,
+        budget=budget_policy(settings).for_depth(record.workflow.depth),
+        source_attached=bool(record.source_references),
+        resuming=True,
+        receipts_at_start=receipts,
+    )
+    st.session_state[session_key] = {
+        "record_id": record.id,
+        "receipts": receipts,
+        "scope": scope,
+    }
+    return scope, True
+
+
+_STALE_APPROVAL_NOTICE = (
+    "This investigation changed while the confirmation was on screen, so that answer was "
+    "not applied. The question below shows the allowance that would apply now."
+)
 
 
 def _settings() -> ForgeSettings:
@@ -126,10 +187,6 @@ def _render_start(
         return
     investigation_id = f"inv_{uuid4().hex}"
     prior_record = prior_labels[prior_label]
-    if prior_record is not None:
-        seed = f"{seed.strip()}\n\nPrior investigation {prior_record.id}: {prior_record.seed}" + (
-            f"\nPrior focus: {prior_record.selected_focus}" if prior_record.selected_focus else ""
-        )
     st.session_state.pending_start = {
         "id": investigation_id,
         "seed": seed.strip(),
@@ -141,10 +198,30 @@ def _render_start(
     st.rerun()
 
 
-def _decision_buttons(prompt: DecisionPrompt) -> tuple[ChoiceLetter | None, str | None]:
+def _render_review(record: InvestigationRecord) -> None:
+    """Put the exact items being approved inside the decision panel."""
+
+    if record.pending_decision is None:
+        return
+    sections = checkpoint_review(record, record.pending_decision.kind)
+    if not sections:
+        return
+    st.markdown("**Under review**")
+    for section in sections:
+        with st.expander(f"{section.title} ({len(section.lines)})", expanded=True):
+            for line in section.lines:
+                st.markdown(f"- {markdown_inline_text(line)}")
+
+
+def _decision_buttons(
+    prompt: DecisionPrompt,
+    record: InvestigationRecord | None = None,
+) -> tuple[ChoiceLetter | None, str | None]:
     with st.container(key="decision_panel"):
         st.caption("Decision checkpoint")
-        st.markdown(prompt.question)
+        st.markdown(markdown_inline_text(prompt.question))
+        if record is not None:
+            _render_review(record)
         columns = st.columns(5)
         selected = None
         for column, option in zip(columns, prompt.options, strict=True):
@@ -156,6 +233,15 @@ def _decision_buttons(prompt: DecisionPrompt) -> tuple[ChoiceLetter | None, str 
                 use_container_width=True,
             ):
                 selected = option.letter
+        # Rendered after the buttons: an approval needs each option's rationale
+        # visible, not hidden in a hover tooltip.
+        with st.expander("What each choice does", expanded=True):
+            for option in prompt.options:
+                recommended = " — recommended" if option.is_recommended else ""
+                st.markdown(
+                    f"**{option.letter.value}. {markdown_inline_text(option.label)}"
+                    f"{recommended}** — {markdown_inline_text(option.description)}"
+                )
         if selected is ChoiceLetter.E:
             st.session_state.custom_prompt_id = prompt.id
             st.rerun()
@@ -180,13 +266,14 @@ def _handle_pending_start(settings: ForgeSettings) -> None:
             ChoiceLetter.B: DepthMode.STANDARD,
             ChoiceLetter.C: DepthMode.DEEP,
         }.get(choice)
-        if choice is ChoiceLetter.E and custom is not None:
-            try:
-                selected_depth = DepthMode(custom.split(maxsplit=1)[0].lower())
-            except ValueError:
+        if choice is ChoiceLetter.E:
+            requested = parse_custom_depth(custom)
+            if requested is None:
                 st.session_state.notice = (
                     "Custom mode must begin with Quick, Standard, or Deep; nothing started."
                 )
+            else:
+                selected_depth = DepthMode(requested)
         if selected_depth is None:
             st.session_state.setdefault("notice", "No investigation was started.")
             del st.session_state.pending_start
@@ -194,12 +281,17 @@ def _handle_pending_start(settings: ForgeSettings) -> None:
             st.rerun()
         pending["depth"] = selected_depth
         pending["mode_attempt"] = submit_decision(prompt, choice, custom_answer=custom)
-        pending["prompt"] = live_run_confirmation_prompt(
+        # The scope is frozen here, with the question. Rebuilding it at
+        # submission time would let changed configuration persist an allowance
+        # the user was never shown.
+        scope = live_approval_scope(
             investigation_id=pending["id"],
             depth=selected_depth,
             budget=budget_policy(settings).for_depth(selected_depth),
             source_attached=pending["source_reference"] is not None,
         )
+        pending["prompt"] = scope.prompt
+        pending["approval_batch"] = scope.batch
         st.session_state.pop("custom_prompt_id", None)
         st.rerun()
     if prompt.kind is DecisionKind.LIVE_CONFIRMATION and choice is ChoiceLetter.C:
@@ -223,6 +315,7 @@ def _handle_pending_start(settings: ForgeSettings) -> None:
             preflight_decisions=(pending["mode_attempt"],),
             prompt=prompt,
             choice=choice,
+            approval_batch=pending["approval_batch"],
         )
     )
     st.session_state.active_investigation_id = view.record.id
@@ -248,6 +341,11 @@ def _render_saved_records(
             help="Matches case title, recorded focus, and indexed statement content.",
         )
         if query.strip():
+            if projection(settings) is None:
+                st.warning(
+                    "Search is degraded: the disposable index is unavailable, so only case "
+                    "titles and recorded focus are matched. Repair it with: forge rebuild-index"
+                )
             records = filter_records(settings, records, query)
             if not records:
                 st.caption("No case files match this search.")
@@ -299,7 +397,9 @@ def _render_recent_case_files(records: tuple[InvestigationRecord, ...]) -> None:
 def _handle_pending_resume(settings: ForgeSettings) -> None:
     record = repository(settings).load(st.session_state.pending_resume_id)
     budget = budget_policy(settings).for_depth(record.workflow.depth)
-    if (
+    # Opening a case file is reading it. Only unfinished work with something
+    # left to do asks whether to continue.
+    if record.workflow.stage is WorkflowStage.COMPLETED or (
         record.live_execution_approved
         and record.workflow.status is WorkflowStatus.PAUSED
         and record.pending_decision is None
@@ -308,20 +408,20 @@ def _handle_pending_resume(settings: ForgeSettings) -> None:
         st.session_state.active_investigation_id = record.id
         del st.session_state.pending_resume_id
         st.rerun()
-    prompt = (
-        live_run_confirmation_prompt(
-            investigation_id=record.id,
-            depth=record.workflow.depth,
-            budget=budget,
-            source_attached=bool(record.source_references),
-            resuming=True,
-        )
-        if record.live_execution_approved
-        else pause_resume_prompt(investigation_id=record.id)
-    )
+    scope: ApprovalScope | None = None
+    rebuilt = False
+    if record.live_execution_approved:
+        scope, rebuilt = _displayed_scope("resume_scope", record, settings=settings)
+    prompt = scope.prompt if scope is not None else pause_resume_prompt(investigation_id=record.id)
     choice, custom = _decision_buttons(prompt)
     if choice is None:
         return
+    if rebuilt and scope is not None:
+        # The question the click was made against is gone; do not grant its
+        # allowance against a scope the user has not seen.
+        st.session_state.notice = _STALE_APPROVAL_NOTICE
+        st.session_state.pop("custom_prompt_id", None)
+        st.rerun()
     if prompt.kind is DecisionKind.LIVE_CONFIRMATION and choice is ChoiceLetter.C:
         st.session_state.notice = safe_configuration_summary(settings)
         st.session_state.pop("custom_prompt_id", None)
@@ -331,32 +431,33 @@ def _handle_pending_resume(settings: ForgeSettings) -> None:
             custom or "The investigation remains saved and no provider call was made."
         )
         del st.session_state.pending_resume_id
+        st.session_state.pop("resume_scope", None)
         st.session_state.pop("custom_prompt_id", None)
         st.rerun()
     view = run(
-        confirm_and_resume_live(settings, record, prompt)
-        if record.live_execution_approved
+        confirm_and_resume_live(settings, record, prompt, approval_batch=scope.batch)
+        if scope is not None
         else resume_investigation(settings, record)
     )
     st.session_state.active_investigation_id = view.record.id
     st.session_state.live_run_approved_id = view.record.id
     del st.session_state.pending_resume_id
+    st.session_state.pop("resume_scope", None)
     st.session_state.pop("custom_prompt_id", None)
     st.rerun()
 
 
 def _handle_live_continuation(settings: ForgeSettings) -> None:
     record = repository(settings).load(st.session_state.pending_live_continuation_id)
-    prompt = live_run_confirmation_prompt(
-        investigation_id=record.id,
-        depth=record.workflow.depth,
-        budget=budget_policy(settings).for_depth(record.workflow.depth),
-        source_attached=bool(record.source_references),
-        resuming=True,
-    )
+    scope, rebuilt = _displayed_scope("continuation_scope", record, settings=settings)
+    prompt = scope.prompt
     choice, custom = _decision_buttons(prompt)
     if choice is None:
         return
+    if rebuilt:
+        st.session_state.notice = _STALE_APPROVAL_NOTICE
+        st.session_state.pop("custom_prompt_id", None)
+        st.rerun()
     if choice is ChoiceLetter.C:
         st.session_state.notice = safe_configuration_summary(settings)
         st.session_state.pop("custom_prompt_id", None)
@@ -365,11 +466,13 @@ def _handle_live_continuation(settings: ForgeSettings) -> None:
         st.session_state.notice = custom or "The investigation remains paused."
         st.session_state.active_investigation_id = record.id
         del st.session_state.pending_live_continuation_id
+        st.session_state.pop("continuation_scope", None)
         st.session_state.pop("custom_prompt_id", None)
         st.rerun()
-    view = run(confirm_and_resume_live(settings, record, prompt))
+    view = run(confirm_and_resume_live(settings, record, prompt, approval_batch=scope.batch))
     st.session_state.active_investigation_id = view.record.id
     del st.session_state.pending_live_continuation_id
+    st.session_state.pop("continuation_scope", None)
     st.session_state.pop("custom_prompt_id", None)
     if view.error:
         st.session_state.notice = view.error
@@ -382,40 +485,68 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
         st.header("Case file")
         st.markdown(f"### {markdown_heading_text(record.seed)}")
         st.markdown(
-            f"**Stage:** `{record.workflow.stage.value}` · **Status:** "
-            f"`{record.workflow.status.value}` · **Mode:** `{record.workflow.depth.value}`"
+            f"**Progress:** {status_label(record)} · **Depth:** "
+            f"`{record.workflow.depth.value}` · **Execution:** "
+            f"`{record.execution_mode.value}`"
         )
         completed = completed_stage_labels(record)
-        st.caption("Completed stages: " + " → ".join(completed))
+        st.caption("Completed stages: " + (" → ".join(completed) or "None yet"))
+        finished = record.workflow.stage is WorkflowStage.COMPLETED
+        running = (
+            not finished
+            and record.workflow.status is WorkflowStatus.ACTIVE
+            and record.pending_decision is None
+        )
         with st.status(
-            "Completed" if record.workflow.stage.value == "completed" else "Investigation saved",
-            state="complete" if record.workflow.stage.value == "completed" else "running",
+            status_label(record),
+            state="complete" if finished else ("running" if running else "error"),
         ):
-            st.write("Every finished stage is stored in the canonical Markdown record.")
+            st.write(
+                f"{len(record.model_receipts)} model call(s) recorded. Every finished stage "
+                "is stored in the canonical Markdown record."
+            )
+        if record.execution_mode is ExecutionMode.PREVIEW:
+            st.warning(
+                "Preview mode: the reasoning below was produced by local synthetic "
+                "specialists, not by a model. It is not a finding."
+            )
 
     for section in review_sections(record):
         with st.expander(f"{section.title} ({len(section.lines)})"):
             if section.lines:
                 for line in section.lines:
-                    st.markdown(f"- {line}")
+                    st.markdown(f"- {markdown_inline_text(line)}")
             else:
                 st.caption("Nothing recorded yet.")
 
     record_path = repository(settings).root / f"{record.id}.md"
     if record_path.is_file():
         with st.expander("View saved Markdown record"):
+            st.caption(
+                "Only the final machine-readable block is read back. Editing the prose "
+                "above it changes nothing and is overwritten on the next save."
+            )
             st.code(record_path.read_text(encoding="utf-8"), language="markdown")
         export_formats = tuple(ExportFormat)
         selected_export_label = st.selectbox(
             "Export format",
             [export_format.label for export_format in export_formats],
             key="export_format",
-            help="Markdown remains the canonical saved record; HTML and plain text are derived.",
+            help=(
+                "Markdown and plain text are full portable archives: they include local "
+                "file paths, decision history, and receipt paths. The HTML reports are "
+                "shareable and leave those out."
+            ),
         )
         selected_export_format = next(
             export_format
             for export_format in export_formats
             if export_format.label == selected_export_label
+        )
+        st.caption(
+            "Full archive — includes local paths and decision history."
+            if selected_export_format.includes_local_metadata
+            else "Shareable report — no local paths, receipts, or raw canonical record."
         )
         artifact = export_record(record, selected_export_format)
         st.download_button(
@@ -426,11 +557,14 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
             key="download_record",
         )
 
-    if record.pending_decision is None:
-        if (
-            record.workflow.status is WorkflowStatus.PAUSED
-            and record.workflow.stage is not WorkflowStage.COMPLETED
-        ):
+    paused_unfinished = (
+        record.workflow.status is WorkflowStatus.PAUSED
+        and record.workflow.stage is not WorkflowStage.COMPLETED
+    )
+    if paused_unfinished or record.pending_decision is None:
+        # A paused record cannot answer its own saved question until it resumes,
+        # so offer resuming rather than showing a dead set of buttons.
+        if paused_unfinished:
             configured_models = (
                 settings.model_lead,
                 settings.model_researcher,
@@ -445,10 +579,17 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
                 if all(model.endswith(":free") for model in configured_models)
                 else "Configured models may report a cost; inspect the fresh confirmation first."
             )
+            waiting = (
+                "Resuming re-asks the saved "
+                f"{record.pending_decision.kind.value.replace('_', ' ')} question first. "
+                if record.pending_decision is not None
+                else ""
+            )
             st.warning(
-                "This investigation is paused before completion. Option A requests a fresh "
-                "bounded live batch. Option B continues with local deterministic specialists "
-                f"and makes no provider calls. {cost_note}"
+                "This investigation is paused before completion. "
+                f"{waiting}"
+                "Option A requests a fresh bounded live batch. Option B continues with "
+                f"local deterministic specialists and makes no provider calls. {cost_note}"
             )
             prompt = local_continuation_prompt(investigation_id=record.id)
             choice, custom = _decision_buttons(prompt)
@@ -490,10 +631,24 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
             "so you can inspect it and decide what to do."
         )
         st.code(quarantined, language="json", wrap_lines=True)
-    choice, custom = _decision_buttons(record.pending_decision)
+    # Which question this browser was actually looking at when the button was
+    # drawn. A rerun reloads the record, so submitting whatever is pending now
+    # would apply a click made against older content to a newer revision.
+    shown = st.session_state.get("rendered_prompt")
+    displayed_prompt_id = shown[1] if shown and shown[0] == record.id else None
+    choice, custom = _decision_buttons(record.pending_decision, record)
+    st.session_state.rendered_prompt = (record.id, record.pending_decision.id)
     if choice is None:
         return
-    view = run(submit_record_decision(settings, record, choice, custom))
+    view = run(
+        submit_record_decision(
+            settings,
+            record,
+            choice,
+            custom,
+            prompt_id=displayed_prompt_id or record.pending_decision.id,
+        )
+    )
     if view.error:
         st.session_state.notice = view.error
     st.session_state.pop("custom_prompt_id", None)
@@ -505,9 +660,17 @@ def main() -> None:
         st.session_state.export_format = ExportFormat.MARKDOWN.label
     settings = _settings()
     components.html(_HOTKEY_SCRIPT, height=0)
+    shortcuts_on = st.sidebar.toggle(
+        "A–E keyboard shortcuts",
+        value=True,
+        key="hotkeys_enabled",
+        help="Turn off if a single letter key should never answer the visible question.",
+    )
+    components.html(_HOTKEY_TOGGLE_SCRIPT % ("false" if shortcuts_on else "true"), height=0)
     st.html(
         '<div class="forge-masthead" aria-label="Workspace information">'
-        "<span>Casework / local only</span><span>A–E keyboard shortcuts</span></div>"
+        "<span>Casework / local only</span>"
+        f"<span>A–E keyboard shortcuts {'on' if shortcuts_on else 'off'}</span></div>"
     )
     st.title("First-Principles Forge")
     st.caption(
@@ -535,7 +698,12 @@ def main() -> None:
             st.rerun()
         return
 
-    records = repository(settings).list_records()
+    records, unreadable = repository(settings).list_records_with_failures()
+    if unreadable:
+        st.warning(
+            f"{len(unreadable)} record file(s) could not be read and are not listed: "
+            + ", ".join(unreadable)
+        )
     left, right = st.columns([3, 2])
     with left:
         _render_start(settings, records)

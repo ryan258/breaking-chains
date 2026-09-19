@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -18,7 +19,12 @@ from forge.application.source_ingestion import SourceImportError, import_local_s
 from forge.config import ForgeSettings
 from forge.domain.investigation import DepthMode
 from forge.gateways.model import ModelReceipt
-from forge.persistence.metadata import InvestigationRecord, LocalSourceReference
+from forge.persistence.metadata import (
+    ApprovalBatch,
+    ExecutionMode,
+    InvestigationRecord,
+    LocalSourceReference,
+)
 
 _MAX_QUARANTINE_ARTIFACT_BYTES = 1_000_000
 
@@ -68,6 +74,7 @@ async def start_investigation(
     preflight_decisions: tuple[DecisionAttempt, ...],
     prompt: DecisionPrompt,
     choice: ChoiceLetter,
+    approval_batch: ApprovalBatch | None = None,
 ) -> OrchestrationView:
     live = choice is ChoiceLetter.A
     async with orchestrator_context(settings, live=live) as orchestrator:
@@ -80,6 +87,7 @@ async def start_investigation(
             prior_investigation_ids=prior_investigation_ids,
             preflight_decisions=preflight_decisions,
             live_confirmation=submit_decision(prompt, choice),
+            approval_batch=approval_batch if live else None,
         )
 
 
@@ -88,22 +96,37 @@ async def submit_record_decision(
     record: InvestigationRecord,
     choice: ChoiceLetter,
     custom: str | None = None,
+    *,
+    prompt_id: str | None = None,
 ) -> OrchestrationView:
+    """Submit an answer against the question the user was actually shown.
+
+    `prompt_id` is the identity the adapter displayed. Passing it lets the
+    orchestrator reject a decision made against a superseded revision instead of
+    applying it to whichever question happens to be pending now.
+    """
+
     assert record.pending_decision is not None
-    async with orchestrator_context(settings, live=record.live_execution_approved) as orchestrator:
+    # Execution mode is persisted separately from consent: a record continued
+    # locally stays local until the user approves a fresh live batch.
+    async with orchestrator_context(settings, live=_is_live(record)) as orchestrator:
         return await orchestrator.submit_decision(
             record.id,
-            prompt_id=record.pending_decision.id,
+            prompt_id=prompt_id or record.pending_decision.id,
             raw_choice=choice,
             custom_answer=custom,
         )
+
+
+def _is_live(record: InvestigationRecord) -> bool:
+    return record.live_execution_approved and record.execution_mode is ExecutionMode.LIVE
 
 
 async def resume_investigation(
     settings: ForgeSettings,
     record: InvestigationRecord,
 ) -> OrchestrationView:
-    async with orchestrator_context(settings, live=record.live_execution_approved) as orchestrator:
+    async with orchestrator_context(settings, live=_is_live(record)) as orchestrator:
         return await orchestrator.resume(record.id)
 
 
@@ -111,21 +134,30 @@ async def resume_deterministically(
     settings: ForgeSettings,
     record: InvestigationRecord,
 ) -> OrchestrationView:
-    """Resume saved work with local fake specialists and no provider gateway."""
+    """Continue locally with synthetic specialists and no provider gateway.
+
+    The mode is persisted, so the next submitted decision does not silently fall
+    back to live execution because consent was granted once.
+    """
 
     async with orchestrator_context(settings, live=False) as orchestrator:
-        return await orchestrator.resume(record.id)
+        return await orchestrator.resume(record.id, execution_mode=ExecutionMode.PREVIEW)
 
 
 async def confirm_and_resume_live(
     settings: ForgeSettings,
     record: InvestigationRecord,
     prompt: DecisionPrompt,
+    approval_batch: ApprovalBatch | None = None,
 ) -> OrchestrationView:
     confirmation = submit_decision(prompt, ChoiceLetter.A)
     async with orchestrator_context(settings, live=True) as orchestrator:
-        await orchestrator.record_live_confirmation(record.id, confirmation)
-        return await orchestrator.resume(record.id)
+        await orchestrator.record_live_confirmation(
+            record.id,
+            confirmation,
+            approval_batch=approval_batch,
+        )
+        return await orchestrator.resume(record.id, execution_mode=ExecutionMode.LIVE)
 
 
 def cache_uploaded_source(settings: ForgeSettings, uploaded) -> LocalSourceReference | None:
@@ -136,9 +168,13 @@ def cache_uploaded_source(settings: ForgeSettings, uploaded) -> LocalSourceRefer
     suffix = Path(uploaded.name).suffix.lower()
     upload_root = settings.data_dir / "sources"
     upload_root.mkdir(parents=True, exist_ok=True)
+    os.chmod(upload_root, 0o700)
     target = upload_root / f"source_{uuid4().hex}{suffix}"
-    target.write_bytes(uploaded.getvalue())
-    target.chmod(0o600)
+    # Create it private from the first byte rather than widening then narrowing:
+    # a chmod after the write leaves a window where the content is readable.
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(uploaded.getvalue())
     try:
         return import_local_source(target).reference
     except SourceImportError:

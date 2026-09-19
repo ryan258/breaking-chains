@@ -11,12 +11,13 @@ import typer
 from rich.console import Console
 from rich.markdown import Markdown
 
-from forge.application.budgets import live_run_confirmation_prompt
+from forge.application.budgets import live_approval_scope
 from forge.application.decisions import (
     ChoiceLetter,
     DecisionAttempt,
     DecisionPrompt,
     depth_mode_prompt,
+    parse_custom_depth,
     pause_resume_prompt,
     submit_decision,
 )
@@ -26,7 +27,9 @@ from forge.application.runtime import (
     filter_records,
     orchestrator_context,
     projection,
+    projection_path,
     repository,
+    search_hits,
 )
 from forge.application.source_ingestion import SourceImportError, import_local_source
 from forge.config import (
@@ -37,6 +40,9 @@ from forge.config import (
 )
 from forge.domain.investigation import DepthMode, WorkflowStatus
 from forge.persistence.markdown import RecordFormatError, render_record
+from forge.persistence.metadata import ApprovalBatch
+from forge.persistence.sqlite import rebuild_projection
+from forge.ui.view_models import checkpoint_review, status_label
 
 app = typer.Typer(add_completion=False, help="First-principles discovery forge.")
 
@@ -49,12 +55,27 @@ def _settings() -> ForgeSettings:
         raise typer.Exit(1) from None
 
 
+def _present_review(record) -> None:
+    """Print exactly what this checkpoint is asking the user to approve."""
+
+    assert record.pending_decision is not None
+    sections = checkpoint_review(record, record.pending_decision.kind)
+    if not sections:
+        return
+    typer.echo("\nUnder review:")
+    for section in sections:
+        typer.echo(f"\n  {section.title}:")
+        for line in section.lines:
+            typer.echo(f"    - {line}")
+
+
 def _present_decision(prompt: DecisionPrompt) -> DecisionAttempt:
     while True:
         typer.echo(f"\n{prompt.question}")
         for option in prompt.options:
             marker = " (recommended)" if option.is_recommended else ""
             typer.echo(f"  {option.letter.value}. {option.label}{marker}")
+            typer.echo(f"     {option.description}")
         raw_choice = typer.prompt("Choose A-E")
         custom_answer = None
         if raw_choice.strip().upper() == ChoiceLetter.E:
@@ -86,6 +107,7 @@ async def _drive(orchestrator: InvestigationOrchestrator, view: OrchestrationVie
         if view.error is not None:
             typer.echo(view.error)
         prompt = view.prompt
+        _present_review(view.record)
         attempt = _present_decision(prompt)
         assert attempt.selection is not None
         view = await orchestrator.submit_decision(
@@ -99,7 +121,7 @@ async def _drive(orchestrator: InvestigationOrchestrator, view: OrchestrationVie
         typer.echo(view.error)
 
     record = view.record
-    typer.echo(f"\n{record.id}: {record.workflow.stage.value} ({record.workflow.status.value})")
+    typer.echo(f"\n{record.id}: {status_label(record)}")
     if record.workflow.status is WorkflowStatus.PAUSED:
         typer.echo(f"Resume later with: forge resume {record.id}")
 
@@ -115,6 +137,7 @@ async def _start_and_drive(
     prior_investigation_ids: tuple[str, ...],
     preflight_decisions: tuple[DecisionAttempt, ...],
     live_confirmation: DecisionAttempt,
+    approval_batch: ApprovalBatch | None = None,
 ) -> None:
     async with orchestrator_context(settings, live=live) as orchestrator:
         view = await orchestrator.start(
@@ -126,6 +149,7 @@ async def _start_and_drive(
             prior_investigation_ids=prior_investigation_ids,
             preflight_decisions=preflight_decisions,
             live_confirmation=live_confirmation,
+            approval_batch=approval_batch,
         )
         await _drive(orchestrator, view)
 
@@ -136,10 +160,15 @@ async def _resume_and_drive(
     live: bool,
     investigation_id: str,
     live_confirmation: DecisionAttempt | None = None,
+    approval_batch: ApprovalBatch | None = None,
 ) -> None:
     async with orchestrator_context(settings, live=live) as orchestrator:
         if live_confirmation is not None:
-            await orchestrator.record_live_confirmation(investigation_id, live_confirmation)
+            await orchestrator.record_live_confirmation(
+                investigation_id,
+                live_confirmation,
+                approval_batch=approval_batch,
+            )
         view = await orchestrator.resume(investigation_id)
         await _drive(orchestrator, view)
 
@@ -158,8 +187,9 @@ def investigate(
     if prior is not None:
         prior_record = repository(settings).load(prior)
         prior_ids = (prior_record.id,)
-        seed = f"{seed}\n\nPrior investigation {prior_record.id}: {prior_record.seed}" + (
-            f"\nPrior focus: {prior_record.selected_focus}" if prior_record.selected_focus else ""
+        typer.echo(
+            f"Prior case {prior_record.id}: its focus, surviving hypotheses, and selected "
+            "action are carried forward with references back to that record."
         )
     imported_source = None
     if source is not None:
@@ -188,24 +218,23 @@ def investigate(
             ChoiceLetter.B: DepthMode.STANDARD,
             ChoiceLetter.C: DepthMode.DEEP,
         }.get(mode_attempt.selection.letter)
-        if selected_mode is None and mode_attempt.custom_answer is not None:
-            requested = mode_attempt.custom_answer.split(maxsplit=1)[0].lower()
-            try:
-                selected_mode = DepthMode(requested)
-            except ValueError:
+        if selected_mode is None:
+            requested = parse_custom_depth(mode_attempt.custom_answer)
+            if requested is None:
                 typer.echo("Custom mode must begin with Quick, Standard, or Deep; nothing started.")
                 return
+            selected_mode = DepthMode(requested)
         depth = selected_mode
     assert depth is not None
     investigation_id = f"inv_{uuid4().hex}"
-    budget = budget_policy(settings).for_depth(depth)
-    confirmation_prompt = live_run_confirmation_prompt(
+    # One budget read builds both the question and the allowance it grants.
+    scope = live_approval_scope(
         investigation_id=investigation_id,
         depth=depth,
-        budget=budget,
+        budget=budget_policy(settings).for_depth(depth),
         source_attached=imported_source is not None,
     )
-    confirmation = _present_live_confirmation(settings, confirmation_prompt)
+    confirmation = _present_live_confirmation(settings, scope.prompt)
     assert confirmation.selection is not None
     if confirmation.selection.letter in {ChoiceLetter.B, ChoiceLetter.C, ChoiceLetter.E}:
         typer.echo("No investigation was started and no provider call was made.")
@@ -223,6 +252,7 @@ def investigate(
             prior_investigation_ids=prior_ids,
             preflight_decisions=(mode_attempt,) if mode_attempt is not None else (),
             live_confirmation=confirmation,
+            approval_batch=scope.batch,
         )
     )
 
@@ -234,15 +264,17 @@ def resume(investigation_id: str) -> None:
     settings = _settings()
     record = repository(settings).load(investigation_id)
     confirmation = None
+    scope = None
     if record.live_execution_approved:
-        confirmation_prompt = live_run_confirmation_prompt(
+        scope = live_approval_scope(
             investigation_id=record.id,
             depth=record.workflow.depth,
             budget=budget_policy(settings).for_depth(record.workflow.depth),
             source_attached=bool(record.source_references),
             resuming=True,
+            receipts_at_start=len(record.model_receipts),
         )
-        confirmation = _present_live_confirmation(settings, confirmation_prompt)
+        confirmation = _present_live_confirmation(settings, scope.prompt)
         assert confirmation.selection is not None
         if confirmation.selection.letter is not ChoiceLetter.A:
             typer.echo("The investigation remains saved and no provider call was made.")
@@ -259,6 +291,7 @@ def resume(investigation_id: str) -> None:
             live=record.live_execution_approved,
             investigation_id=investigation_id,
             live_confirmation=confirmation,
+            approval_batch=scope.batch if scope is not None else None,
         )
     )
 
@@ -270,7 +303,9 @@ def list_investigations(
     """List saved investigations from the canonical Markdown records."""
 
     settings = _settings()
-    records = repository(settings).list_records()
+    records, unreadable = repository(settings).list_records_with_failures()
+    if unreadable:
+        typer.echo(f"Unreadable record file(s) skipped: {', '.join(unreadable)}")
     shown = 0
     for record in records:
         workflow = record.workflow
@@ -289,6 +324,8 @@ def list_investigations(
 def search(
     query: str,
     category: Annotated[str | None, typer.Option("--category")] = None,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 50,
+    offset: Annotated[int, typer.Option("--offset", min=0)] = 0,
 ) -> None:
     """Find saved investigations by seed, focus, or indexed statement text."""
 
@@ -296,7 +333,15 @@ def search(
     if not query.strip():
         typer.echo("Enter a search phrase.")
         raise typer.Exit(2)
-    records = filter_records(settings, repository(settings).list_records(), query)
+    if projection(settings) is None:
+        typer.echo(
+            "Search is degraded: the disposable index is unavailable, so only case titles "
+            "and recorded focus are matched. Repair it with: forge rebuild-index"
+        )
+    records, unreadable = repository(settings).list_records_with_failures()
+    if unreadable:
+        typer.echo(f"Unreadable record file(s) skipped: {', '.join(unreadable)}")
+    records = filter_records(settings, records, query)
     for record in records:
         workflow = record.workflow
         typer.echo(
@@ -304,15 +349,18 @@ def search(
             f"{workflow.status.value}  {record.seed[:60]}"
         )
     try:
-        hits = projection(settings).search(query.strip(), category=category)
+        hits, next_offset = search_hits(
+            settings, query.strip(), category=category, limit=limit, offset=offset
+        )
     except ValueError as error:
         typer.echo(str(error))
         raise typer.Exit(2) from None
-    except sqlite3.OperationalError:
-        hits = ()
     for hit in hits:
         subtype = f"/{hit.subtype}" if hit.subtype else ""
         typer.echo(f"{hit.investigation_id}  {hit.category}{subtype}  {hit.statement[:70]}")
+    typer.echo(f"{len(records)} case file(s), {len(hits)} statement hit(s) shown.")
+    if next_offset is not None:
+        typer.echo(f"More statement hits: forge search '{query}' --offset {next_offset}")
     if not records and not hits:
         typer.echo("No matches. If indexed content seems missing, run: forge rebuild-index")
 
@@ -337,17 +385,32 @@ def rebuild_index() -> None:
     """Rebuild the disposable SQLite projection from canonical Markdown."""
 
     settings = _settings()
-    records = repository(settings).list_records()
-    projection(settings).rebuild(records)
+    records, unreadable = repository(settings).list_records_with_failures()
+    if unreadable:
+        typer.echo(f"Unreadable record file(s) skipped: {', '.join(unreadable)}")
+    try:
+        # Build beside the old file and swap it in, so a database too damaged to
+        # open is still repairable and is kept for diagnosis.
+        rebuild_projection(projection_path(settings), records)
+    except (sqlite3.DatabaseError, OSError, RuntimeError, ValueError) as error:
+        typer.echo(f"Could not rebuild the index: {error}")
+        raise typer.Exit(1) from None
     typer.echo(f"Rebuilt the SQLite index from {len(records)} canonical record(s).")
+    quarantined = sorted(projection_path(settings).parent.glob("forge.sqlite3.corrupt-*"))
+    if quarantined:
+        typer.echo(f"The previous index was kept for diagnosis at {quarantined[-1]}.")
 
 
 @app.command("config-check")
 def config_check() -> None:
-    """Validate configuration without revealing secrets."""
+    """Check offline readiness only; no provider call is made."""
 
     _settings()
-    typer.echo("Configuration OK.")
+    typer.echo("Configuration is structurally valid and every required value is present.")
+    typer.echo(
+        "Not checked: whether the API key is accepted, whether each configured model "
+        "exists, and whether it supports structured output. Those need a live call."
+    )
 
 
 if __name__ == "__main__":
