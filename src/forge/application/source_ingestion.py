@@ -57,7 +57,8 @@ def import_local_source(
         raise ValueError("max_bytes must be positive")
 
     absolute_path = Path(os.path.abspath(path.expanduser()))
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    # Reject FIFOs and other non-regular inputs without waiting for a writer.
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         descriptor = os.open(absolute_path, flags)
     except OSError as error:
