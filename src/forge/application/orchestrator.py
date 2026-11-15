@@ -50,6 +50,7 @@ from forge.persistence.metadata import (
     ExecutionMode,
     InvestigationRecord,
     LocalSourceReference,
+    PendingModelAttempt,
     PriorReference,
     RevisionCycle,
     SkepticalChallenge,
@@ -233,6 +234,11 @@ class InvestigationOrchestrator:
         while record.workflow.status is WorkflowStatus.ACTIVE:
             if record.workflow.stage is WorkflowStage.COMPLETED:
                 return OrchestrationView(record=record, prompt=None)
+            if record.pending_model_attempt is not None and record.pending_decision is None:
+                record = record.model_copy(
+                    update={"pending_decision": _interrupted_model_prompt(record)}
+                )
+                self._store.save(record)
             if record.pending_decision is not None:
                 return OrchestrationView(record=record, prompt=record.pending_decision)
             try:
@@ -339,11 +345,33 @@ class InvestigationOrchestrator:
             return OrchestrationView(record=record, prompt=None)
 
         if prompt.kind is DecisionKind.RECOVERY:
+            interrupted = record.pending_model_attempt
+            if (
+                attempt.selection.letter is ChoiceLetter.A
+                and interrupted is not None
+                and record.execution_mode is not ExecutionMode.PREVIEW
+                and (
+                    record.approval_batch is None
+                    or record.approval_batch.id == interrupted.approval_batch_id
+                )
+            ):
+                # Unknown prior spend cannot be charged to the old allowance as
+                # if it never happened. A fresh, bounded approval is required.
+                return OrchestrationView(
+                    record=record,
+                    prompt=prompt,
+                    error=(
+                        "The interrupted attempt has unknown spend. Pause, then resume live "
+                        "with a fresh bounded approval before choosing A; or continue locally."
+                    ),
+                )
             recovery_updates: dict[str, object] = {
                 "decisions": (*record.decisions, attempt),
                 "pending_decision": None,
             }
-            if attempt.selection.letter is not ChoiceLetter.A:
+            if attempt.selection.letter is ChoiceLetter.A:
+                recovery_updates["pending_model_attempt"] = None
+            else:
                 recovery_updates["workflow"] = record.workflow.pause(at=self._at(record))
                 recovery_updates["pending_decision"] = prompt
                 if attempt.custom_answer:
@@ -493,7 +521,7 @@ class InvestigationOrchestrator:
                 ),
                 next_stage,
             )
-        contribution = await self._specialists.run(role, record)
+        contribution = await self._run_specialist(role, record)
         record = self._apply_contribution(record, role, contribution)
         if role is ModelRole.SKEPTIC:
             reworked = self._revision_is_affordable(record)
@@ -567,13 +595,36 @@ class InvestigationOrchestrator:
         allowance = DEPTH_POLICIES[record.workflow.depth].max_skeptical_revisions
         return record.skeptical_revision_cycles < allowance
 
+    async def _run_specialist(
+        self, role: ModelRole, record: InvestigationRecord
+    ) -> SpecialistContribution:
+        if record.live_execution_approved and record.execution_mode is not ExecutionMode.PREVIEW:
+            # Save before crossing the provider boundary. If cancellation, a hard
+            # stop, or the result save fails, restart must ask rather than repeat
+            # a potentially paid stage. Normal success/failure saves the caller's
+            # original record plus its receipts, clearing this marker atomically.
+            self._store.save(
+                record.model_copy(
+                    update={
+                        "pending_model_attempt": PendingModelAttempt(
+                            stage=record.workflow.stage,
+                            role=role,
+                            approval_batch_id=(
+                                record.approval_batch.id if record.approval_batch else None
+                            ),
+                        )
+                    }
+                )
+            )
+        return await self._specialists.run(role, record)
+
     async def _persist_focus_checkpoint(
         self,
         record: InvestigationRecord,
     ) -> InvestigationRecord:
         if not record.live_execution_approved:
             return self._persist_checkpoint(record, WorkflowStage.FOCUS_CHECKPOINT)
-        contribution = await self._specialists.run(ModelRole.LEAD, record)
+        contribution = await self._run_specialist(ModelRole.LEAD, record)
         if contribution.decision_prompt is None:
             raise RuntimeError("live Lead did not return a focus decision")
         record = self._apply_contribution(record, ModelRole.LEAD, contribution)
@@ -915,6 +966,53 @@ def _manual_source_evidence(record: InvestigationRecord) -> tuple[Evidence, ...]
             verification=EvidenceVerification.USER_ATTESTED,
         )
         for index, source in enumerate(record.source_references, start=1)
+    )
+
+
+def _interrupted_model_prompt(record: InvestigationRecord) -> DecisionPrompt:
+    assert record.pending_model_attempt is not None
+    return DecisionPrompt(
+        id=f"{record.id}-interrupted-{record.workflow.stage.value}-v1",
+        kind=DecisionKind.RECOVERY,
+        question=(
+            f"The previous {record.pending_model_attempt.role.value} attempt was interrupted "
+            "before its result and receipt were saved. It may have completed or been billed. "
+            "Forge has not retried it and cannot reconcile the unknown provider result."
+        ),
+        options=(
+            DecisionOption(
+                letter=ChoiceLetter.A,
+                label="Retry with possible duplicate cost",
+                description=(
+                    "Requires a fresh bounded live approval after the interrupted batch, "
+                    "or an explicitly selected local preview continuation."
+                ),
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.B,
+                label="Pause and review",
+                description="Preserve saved work and check provider usage before retrying.",
+                is_recommended=True,
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.C,
+                label="Change model or continue locally",
+                description="Pause, then select a different execution mode on resume.",
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.D,
+                label="Stop here",
+                description=(
+                    "Keep the saved record and its unresolved attempt without another call."
+                ),
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.E,
+                label="Custom answer",
+                description="Record a note and pause without making a provider call.",
+                accepts_custom_input=True,
+            ),
+        ),
     )
 
 

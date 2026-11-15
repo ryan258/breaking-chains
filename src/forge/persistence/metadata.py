@@ -25,7 +25,7 @@ from forge.domain.epistemics import (
 )
 from forge.domain.identifiers import EpistemicItemId, InvestigationId
 from forge.domain.investigation import InvestigationWorkflow, WorkflowStage
-from forge.gateways.model import ModelReceipt
+from forge.gateways.model import ModelReceipt, ModelRole
 
 Sha256Digest = Annotated[
     str,
@@ -148,6 +148,14 @@ class ActionProposal(MetadataModel):
     reproducibility_needs: OptionalText = None
 
 
+class PendingModelAttempt(MetadataModel):
+    """Durable uncertainty marker; never a fabricated provider receipt."""
+
+    stage: WorkflowStage
+    role: ModelRole
+    approval_batch_id: OptionalText = None
+
+
 class InvestigationRecord(MetadataModel):
     """Complete intellectual and workflow content for one investigation."""
 
@@ -164,6 +172,7 @@ class InvestigationRecord(MetadataModel):
     source_transmission_approved: bool = False
     live_execution_approved: bool = False
     model_receipts: tuple[ModelReceipt, ...] = ()
+    pending_model_attempt: PendingModelAttempt | None = None
     skeptical_challenges: tuple[SkepticalChallenge, ...] = ()
     skeptical_revision_cycles: int = Field(default=0, ge=0)
     # Items retired by an executed revision cycle. They stay in the record as
@@ -258,6 +267,11 @@ class InvestigationRecord(MetadataModel):
             )
             if not recorded_live_approval:
                 raise ValueError("live execution requires a recorded A approval")
+        if self.pending_model_attempt is not None:
+            if not self.live_execution_approved:
+                raise ValueError("a pending model attempt requires approved live execution")
+            if self.pending_model_attempt.stage is not self.workflow.stage:
+                raise ValueError("a pending model attempt must match the saved workflow stage")
         if self.model_receipts and not self.live_execution_approved:
             raise ValueError("model receipts require approved live execution")
         item_ids = tuple(item.id for item in self.epistemic_items)
