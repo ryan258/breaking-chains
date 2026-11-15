@@ -16,6 +16,8 @@ from forge.domain.epistemics import (
     Premise,
     PrimarySourceDetails,
     Provenance,
+    SourceSpan,
+    format_source_span,
     new_epistemic_item_id,
     parse_epistemic_item,
 )
@@ -36,6 +38,8 @@ __all__ = [
     "Premise",
     "PrimarySourceDetails",
     "Provenance",
+    "SourceSpan",
+    "format_source_span",
     "new_epistemic_item_id",
     "parse_epistemic_item",
 ]

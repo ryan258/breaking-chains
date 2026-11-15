@@ -17,6 +17,8 @@ from forge.domain.epistemics import (
     ExploratoryItem,
     ExploratoryType,
     Premise,
+    PrimarySourceDetails,
+    format_source_span,
     group_epistemic_items,
 )
 from forge.domain.identifiers import InvestigationId
@@ -270,6 +272,14 @@ def key_findings(record: InvestigationRecord) -> tuple[str, ...]:
         lines.append(
             f"{record.action_status.value.title()} action: {record.selected_action.statement}"
         )
+    experiment_results = [
+        item
+        for item in record.active_epistemic_items
+        if isinstance(item, Evidence) and item.details.evidence_type == "experiment_result"
+    ]
+    lines.extend(
+        f"Recorded result ({item.id}): {item.statement}" for item in experiment_results[-3:]
+    )
     if record.unresolved_questions:
         lines.append(f"Open questions: {len(record.unresolved_questions)} recorded below.")
     return tuple(lines)
@@ -402,7 +412,15 @@ def _epistemic_lines(
             for field_name, value in item.details.model_dump(mode="json").items():
                 if field_name != "evidence_type" and value is not None:
                     label = field_name.replace("_", " ").title()
-                    lines.append(f"  - {label}: {_markdown_text(str(value))}")
+                    if (
+                        field_name == "span"
+                        and isinstance(item.details, PrimarySourceDetails)
+                        and item.details.span is not None
+                    ):
+                        rendered_value = format_source_span(item.details.span)
+                    else:
+                        rendered_value = str(value)
+                    lines.append(f"  - {label}: {_markdown_text(rendered_value)}")
         elif isinstance(item, Premise):
             lines.append(f"  - Origin: {_markdown_text(item.origin)}")
         if isinstance(item, DerivedClaim):

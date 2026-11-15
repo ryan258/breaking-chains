@@ -1,14 +1,25 @@
 """Deterministic typed specialist contributions for local preview runs."""
 
+from pathlib import Path
+
 from forge.application.orchestrator import SpecialistContribution, _decision_prompt
+from forge.application.source_ingestion import (
+    SourceImportError,
+    import_local_source,
+    resolve_source_span,
+)
 from forge.domain.epistemics import (
     Confidence,
     ConfidenceLevel,
     EpistemicItem,
+    Evidence,
+    EvidenceVerification,
     ExploratoryItem,
     ExploratoryType,
     Premise,
+    PrimarySourceDetails,
     Provenance,
+    format_source_span,
 )
 from forge.domain.investigation import DEPTH_POLICIES, WorkflowStage
 from forge.gateways.model import ModelRole
@@ -48,6 +59,7 @@ class DeterministicSpecialistRunner:
                 decision_prompt=_decision_prompt(record, WorkflowStage.FOCUS_CHECKPOINT)
             )
         if role is ModelRole.RESEARCHER:
+            source_evidence = _anchored_preview_evidence(record, cycle=cycle, confidence=confidence)
             return SpecialistContribution(
                 epistemic_items=(
                     Premise(
@@ -68,6 +80,7 @@ class DeterministicSpecialistRunner:
                         origin="User-provided investigation seed",
                         notes=_PREVIEW_NOTE,
                     ),
+                    *source_evidence,
                 )
             )
         if role is ModelRole.CONNECTION_FINDER:
@@ -165,6 +178,51 @@ class DeterministicSpecialistRunner:
                 )
             )
         raise ValueError(f"unsupported deterministic specialist role: {role}")
+
+
+def _anchored_preview_evidence(
+    record: InvestigationRecord,
+    *,
+    cycle: int,
+    confidence: Confidence,
+) -> tuple[Evidence, ...]:
+    if not record.source_transmission_approved or not record.source_references:
+        return ()
+    items: list[Evidence] = []
+    for index, reference in enumerate(record.source_references, start=1):
+        try:
+            imported = import_local_source(Path(reference.path))
+        except SourceImportError:
+            continue
+        if imported.reference.sha256 != reference.sha256:
+            continue
+        quote = next((line.strip() for line in imported.content.splitlines() if line.strip()), "")
+        if not quote:
+            continue
+        quote = quote[:160]
+        span = resolve_source_span(imported.content, quote)
+        if span is None:
+            continue
+        items.append(
+            Evidence(
+                id=f"epi_source_span_{cycle}_{index}",
+                statement=f'Primary source states: "{quote}"',
+                uncertainty=confidence,
+                provenance=Provenance(
+                    origin=reference.path,
+                    locator=format_source_span(span),
+                ),
+                details=PrimarySourceDetails(
+                    source_reference=reference.path,
+                    content_hash=reference.sha256,
+                    quote=quote,
+                    span=span,
+                ),
+                verification=EvidenceVerification.SOURCE_ANCHORED,
+                notes=_PREVIEW_NOTE,
+            )
+        )
+    return tuple(items)
 
 
 __all__ = ["DeterministicSpecialistRunner"]

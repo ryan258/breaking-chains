@@ -74,12 +74,49 @@ class DirectObservationDetails(DomainModel):
     conditions: NonEmptyText
 
 
+class SourceSpan(DomainModel):
+    """Verified character, byte, and 1-based line range in a UTF-8 primary source."""
+
+    start_char: int = Field(ge=0)
+    end_char: int = Field(gt=0)
+    start_byte: int = Field(ge=0)
+    end_byte: int = Field(gt=0)
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "SourceSpan":
+        if self.end_char <= self.start_char:
+            raise ValueError("source span end_char must exceed start_char")
+        if self.end_byte <= self.start_byte:
+            raise ValueError("source span end_byte must exceed start_byte")
+        if self.end_line < self.start_line:
+            raise ValueError("source span end_line cannot precede start_line")
+        return self
+
+
+def format_source_span(span: SourceSpan) -> str:
+    """Format a verified source span for human-readable reports and review panels."""
+
+    line_label = (
+        f"line {span.start_line}"
+        if span.start_line == span.end_line
+        else f"lines {span.start_line}–{span.end_line}"
+    )
+    return (
+        f"{line_label} "
+        f"(chars {span.start_char}–{span.end_char}, bytes {span.start_byte}–{span.end_byte})"
+    )
+
+
 class PrimarySourceDetails(DomainModel):
     """Required context for an original document or first-hand record."""
 
     evidence_type: Literal["primary_source"] = "primary_source"
     source_reference: NonEmptyText
     content_hash: OptionalText = None
+    quote: OptionalText = None
+    span: SourceSpan | None = None
 
 
 class MeasurementDetails(DomainModel):
@@ -285,8 +322,10 @@ __all__ = [
     "Premise",
     "PrimarySourceDetails",
     "Provenance",
+    "SourceSpan",
     "dependency_edges",
     "find_dependency_cycle",
+    "format_source_span",
     "group_epistemic_items",
     "new_epistemic_item_id",
     "parse_epistemic_item",

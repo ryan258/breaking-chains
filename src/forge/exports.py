@@ -13,6 +13,8 @@ from forge.domain.epistemics import (
     Evidence,
     ExploratoryItem,
     Premise,
+    PrimarySourceDetails,
+    format_source_span,
     group_epistemic_items,
 )
 from forge.domain.investigation import WorkflowStage
@@ -618,9 +620,17 @@ def _item_card(
             )
         for field_name, value in item.details.model_dump(mode="json").items():
             if field_name != "evidence_type" and value is not None:
+                if (
+                    field_name == "span"
+                    and isinstance(item.details, PrimarySourceDetails)
+                    and item.details.span is not None
+                ):
+                    rendered_value = format_source_span(item.details.span)
+                else:
+                    rendered_value = str(value)
                 details.append(
                     f"<p><strong>{_escape(_label(field_name))}:</strong> "
-                    f"{_escape(shareable_location(str(value), labels))}</p>"
+                    f"{_escape(shareable_location(rendered_value, labels))}</p>"
                 )
     elif isinstance(item, Premise):
         details.append(

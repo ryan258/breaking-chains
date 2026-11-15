@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import stat
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,8 +16,11 @@ from forge.domain.epistemics import (
     DerivedClaim,
     EpistemicItem,
     Evidence,
+    EvidenceVerification,
     ExploratoryItem,
     PrimarySourceDetails,
+    SourceSpan,
+    format_source_span,
 )
 from forge.domain.investigation import DEPTH_POLICIES
 from forge.gateways.model import ModelMessage
@@ -95,6 +100,81 @@ def import_local_source(
         sha256=hashlib.sha256(content_bytes).hexdigest(),
     )
     return ImportedSource(reference=reference, content=content)
+
+
+def resolve_source_span(content: str, quote: str) -> SourceSpan | None:
+    """Locate a verbatim quote inside UTF-8 source text and compute its exact span."""
+
+    if not content or not quote:
+        return None
+    candidate = quote
+    start_char = content.find(candidate)
+    if start_char < 0:
+        stripped = quote.strip()
+        if not stripped:
+            return None
+        candidate = stripped
+        start_char = content.find(candidate)
+        if start_char < 0:
+            return None
+    end_char = start_char + len(candidate)
+    start_byte = len(content[:start_char].encode("utf-8"))
+    end_byte = start_byte + len(content[start_char:end_char].encode("utf-8"))
+    start_line = content.count("\n", 0, start_char) + 1
+    end_line = content.count("\n", 0, max(start_char, end_char - 1)) + 1
+    return SourceSpan(
+        start_char=start_char,
+        end_char=end_char,
+        start_byte=start_byte,
+        end_byte=end_byte,
+        start_line=start_line,
+        end_line=end_line,
+    )
+
+
+def render_highlighted_source(
+    content: str,
+    items: Iterable[EpistemicItem],
+    *,
+    source_path: str,
+    source_sha256: str,
+) -> str:
+    """Render UTF-8 source text with escaped HTML highlights for verified source spans."""
+
+    anchors: list[tuple[SourceSpan, str]] = []
+    for item in items:
+        if (
+            isinstance(item, Evidence)
+            and item.verification is EvidenceVerification.SOURCE_ANCHORED
+            and isinstance(item.details, PrimarySourceDetails)
+            and item.details.source_reference == source_path
+            and item.details.content_hash == source_sha256
+            and item.details.span is not None
+            and 0 <= item.details.span.start_char < item.details.span.end_char <= len(content)
+        ):
+            anchors.append((item.details.span, item.id))
+
+    anchors.sort(key=lambda pair: (pair[0].start_char, pair[0].end_char, pair[1]))
+    parts: list[str] = ['<pre class="forge-source-reader">']
+    cursor = 0
+    for span, item_id in anchors:
+        if span.start_char < cursor:
+            continue
+        if span.start_char > cursor:
+            parts.append(html.escape(content[cursor : span.start_char], quote=False))
+        escaped_quote = html.escape(content[span.start_char : span.end_char], quote=False)
+        escaped_id = html.escape(item_id, quote=True)
+        escaped_span = html.escape(format_source_span(span), quote=True)
+        parts.append(
+            f'<mark class="forge-citation-highlight" data-item-id="{escaped_id}">'
+            f"{escaped_quote}</mark>"
+            f' <sup class="forge-citation-badge">[{escaped_id} · {escaped_span}]</sup>'
+        )
+        cursor = span.end_char
+    if cursor < len(content):
+        parts.append(html.escape(content[cursor:], quote=False))
+    parts.append("</pre>")
+    return "".join(parts)
 
 
 def source_messages_for_record(
@@ -231,5 +311,7 @@ __all__ = [
     "import_local_source",
     "model_visible_epistemic_items",
     "reasoning_context",
+    "render_highlighted_source",
+    "resolve_source_span",
     "source_messages_for_record",
 ]
