@@ -21,14 +21,20 @@ from forge.application.decisions import (
     DecisionKind,
     DecisionOption,
     DecisionPrompt,
+    experiment_result_prompt,
     submit_decision,
 )
 from forge.domain.epistemics import (
     Confidence,
     ConfidenceLevel,
     EpistemicItem,
+    EpistemicLink,
     Evidence,
     EvidenceVerification,
+    ExperimentResultDetails,
+    ExploratoryItem,
+    ExploratoryType,
+    LinkKind,
     PrimarySourceDetails,
     Provenance,
     dependency_edges,
@@ -486,6 +492,181 @@ class InvestigationOrchestrator:
                 self._store.save(record)
             return await self._run_until_checkpoint_locked(investigation_id)
 
+    async def record_experiment_result(
+        self,
+        investigation_id: str,
+        *,
+        raw_choice: str,
+        observation: str | None = None,
+        procedure: str | None = None,
+        reproducibility_notes: str | None = None,
+        custom_answer: str | None = None,
+        target_hypothesis_ids: tuple[str, ...] = (),
+    ) -> OrchestrationView:
+        """Record a user-attested empirical result and update tested hypothesis confidence."""
+
+        async with self._investigation_lock(investigation_id):
+            record = self._store.load(investigation_id)
+            prompt = experiment_result_prompt(
+                investigation_id=record.id,
+                revision=decision_revision(record, DecisionKind.EXPERIMENT_RESULT),
+            )
+            attempt = submit_decision(prompt, raw_choice, custom_answer=custom_answer)
+            if attempt.error is not None:
+                return OrchestrationView(record=record, prompt=prompt, error=attempt.error)
+            assert attempt.selection is not None
+            letter = attempt.selection.letter
+            if letter is ChoiceLetter.D:
+                return OrchestrationView(record=record, prompt=None)
+
+            active_hypotheses_by_id = {item.id: item for item in record.active_hypotheses}
+            all_hypotheses_by_id = {
+                item.id: item
+                for item in record.epistemic_items
+                if isinstance(item, ExploratoryItem)
+                and item.exploratory_type is ExploratoryType.HYPOTHESIS
+            }
+            if target_hypothesis_ids:
+                if not set(target_hypothesis_ids).issubset(all_hypotheses_by_id):
+                    return OrchestrationView(
+                        record=record,
+                        prompt=prompt,
+                        error="Target hypothesis identifiers must name hypotheses in this record.",
+                    )
+                tested_ids = tuple(dict.fromkeys(target_hypothesis_ids))
+            elif record.selected_action is not None and record.selected_action.hypothesis_ids:
+                tested_ids = record.selected_action.hypothesis_ids
+            else:
+                tested_ids = tuple(active_hypotheses_by_id)
+
+            if not tested_ids:
+                return OrchestrationView(
+                    record=record,
+                    prompt=prompt,
+                    error=(
+                        "This investigation has no hypotheses to evaluate with an "
+                        "experiment result."
+                    ),
+                )
+
+            action = record.selected_action
+            if letter is ChoiceLetter.A:
+                link_kind = LinkKind.SUPPORTS
+                new_level = ConfidenceLevel.HIGH
+                outcome_label = "supported"
+                default_statement = (
+                    action.expected_observation
+                    if action is not None
+                    else "The empirical test confirmed the expected signal."
+                )
+            elif letter is ChoiceLetter.B:
+                link_kind = LinkKind.CONTRADICTS
+                new_level = ConfidenceLevel.LOW
+                outcome_label = "contradicted"
+                default_statement = (
+                    action.disconfirming_observation
+                    if action is not None
+                    else "The empirical test produced a disconfirming signal."
+                )
+            elif letter is ChoiceLetter.C:
+                link_kind = LinkKind.QUALIFIES
+                new_level = ConfidenceLevel.MEDIUM
+                outcome_label = "qualified (inconclusive)"
+                default_statement = "The empirical test was inconclusive or showed mixed results."
+            else:
+                link_kind, new_level, outcome_label, cleaned_custom = (
+                    _resolve_custom_experiment_outcome(attempt.custom_answer or "")
+                )
+                default_statement = cleaned_custom
+
+            statement = (observation or "").strip() or default_statement
+            resolved_procedure = (
+                (procedure or "").strip()
+                or (action.procedure if action is not None and action.procedure else None)
+                or (action.statement if action is not None else "User-executed empirical test")
+            )
+            resolved_reproducibility = (
+                (reproducibility_notes or "").strip()
+                or (
+                    action.reproducibility_needs
+                    if action is not None and action.reproducibility_needs
+                    else None
+                )
+                or "Recorded directly by the user via Forge result ingestion."
+            )
+            existing_ids = {item.id for item in record.epistemic_items}
+            result_number = (
+                sum(
+                    1
+                    for item in record.epistemic_items
+                    if isinstance(item, Evidence)
+                    and item.details.evidence_type == "experiment_result"
+                )
+                + 1
+            )
+            evidence_id = f"epi_experiment_result_{result_number}"
+            while evidence_id in existing_ids:
+                result_number += 1
+                evidence_id = f"epi_experiment_result_{result_number}"
+
+            evidence_item = Evidence(
+                id=evidence_id,
+                statement=statement,
+                uncertainty=Confidence(
+                    level=ConfidenceLevel.HIGH,
+                    rationale="Directly attested by the user from a real-world test outcome.",
+                ),
+                provenance=Provenance(
+                    origin="User-recorded experiment result",
+                    locator=action.statement if action is not None else None,
+                ),
+                details=ExperimentResultDetails(
+                    procedure=resolved_procedure,
+                    reproducibility_notes=resolved_reproducibility,
+                ),
+                verification=EvidenceVerification.USER_ATTESTED,
+                links=tuple(
+                    EpistemicLink(kind=link_kind, target_id=hypothesis_id)
+                    for hypothesis_id in tested_ids
+                ),
+                notes=(
+                    attempt.custom_answer
+                    if letter is ChoiceLetter.E and (observation or "").strip()
+                    else None
+                ),
+            )
+
+            tested_set = set(tested_ids)
+            updated_items: list[EpistemicItem] = []
+            for item in record.epistemic_items:
+                if item.id in tested_set and isinstance(item, ExploratoryItem):
+                    updated_items.append(
+                        item.model_copy(
+                            update={
+                                "uncertainty": Confidence(
+                                    level=new_level,
+                                    rationale=(
+                                        f"Empirical result {evidence_id} ({outcome_label}): "
+                                        f"{statement} [prior ({item.uncertainty.level.value}): "
+                                        f"{item.uncertainty.rationale}]"
+                                    ),
+                                )
+                            }
+                        )
+                    )
+                else:
+                    updated_items.append(item)
+            updated_items.append(evidence_item)
+
+            updated_record = record.model_copy(
+                update={
+                    "epistemic_items": tuple(updated_items),
+                    "decisions": (*record.decisions, attempt),
+                }
+            )
+            self._store.save(updated_record)
+            return OrchestrationView(record=updated_record, prompt=None)
+
     async def _advance_one_stage(self, record: InvestigationRecord) -> InvestigationRecord:
         stage = record.workflow.stage
         if stage is WorkflowStage.SEEDED:
@@ -758,6 +939,19 @@ class InvestigationOrchestrator:
                         status=prior.action_status.value,
                     )
                 )
+            references.extend(
+                PriorReference(
+                    investigation_id=prior.id,
+                    item_id=item.id,
+                    kind="experiment_result",
+                    statement=item.statement,
+                    execution_mode=prior.execution_mode,
+                    confidence=item.uncertainty.level.value,
+                    status=item.verification.value,
+                )
+                for item in prior.active_epistemic_items
+                if isinstance(item, Evidence) and item.details.evidence_type == "experiment_result"
+            )
         return tuple(references)
 
     def _at(self, record: InvestigationRecord) -> datetime:
@@ -1110,6 +1304,22 @@ def _budget_exhausted_prompt(investigation_id: str, stage: WorkflowStage) -> Dec
             ),
         ),
     )
+
+
+def _resolve_custom_experiment_outcome(
+    custom_answer: str,
+) -> tuple[LinkKind, ConfidenceLevel, str, str]:
+    """Parse an optional supports/contradicts/qualifies prefix from custom E input."""
+
+    text = custom_answer.strip()
+    head, separator, remainder = text.partition(":")
+    prefix = head.strip().lower()
+    cleaned = remainder.strip() if separator and remainder.strip() else text
+    if prefix in {"supports", "support", "confirmed", "confirm", "high"}:
+        return LinkKind.SUPPORTS, ConfidenceLevel.HIGH, "supported", cleaned
+    if prefix in {"contradicts", "contradict", "disconfirmed", "disconfirm", "low"}:
+        return LinkKind.CONTRADICTS, ConfidenceLevel.LOW, "contradicted", cleaned
+    return LinkKind.QUALIFIES, ConfidenceLevel.MEDIUM, "qualified (custom)", cleaned
 
 
 __all__ = [

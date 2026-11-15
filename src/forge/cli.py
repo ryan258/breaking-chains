@@ -15,13 +15,19 @@ from forge.application.budgets import live_approval_scope
 from forge.application.decisions import (
     ChoiceLetter,
     DecisionAttempt,
+    DecisionKind,
     DecisionPrompt,
     depth_mode_prompt,
+    experiment_result_prompt,
     parse_custom_depth,
     pause_resume_prompt,
     submit_decision,
 )
-from forge.application.orchestrator import InvestigationOrchestrator, OrchestrationView
+from forge.application.orchestrator import (
+    InvestigationOrchestrator,
+    OrchestrationView,
+    decision_revision,
+)
 from forge.application.runtime import (
     budget_policy,
     filter_records,
@@ -294,6 +300,95 @@ def resume(investigation_id: str) -> None:
             approval_batch=scope.batch if scope is not None else None,
         )
     )
+
+
+@app.command("record-result")
+def record_result(
+    investigation_id: str,
+    observation: Annotated[
+        str | None,
+        typer.Option("--observation", "-o", help="Observed empirical outcome statement."),
+    ] = None,
+    procedure: Annotated[
+        str | None,
+        typer.Option("--procedure", "-p", help="Procedure executed during the test."),
+    ] = None,
+    reproducibility: Annotated[
+        str | None,
+        typer.Option("--reproducibility", "-r", help="Reproducibility conditions and notes."),
+    ] = None,
+    choice: Annotated[
+        str | None,
+        typer.Option("--choice", "-c", help="Single-letter A-E outcome disposition."),
+    ] = None,
+    custom: Annotated[
+        str | None,
+        typer.Option("--custom", help="Custom answer when choosing E."),
+    ] = None,
+) -> None:
+    """Record a real-world experiment outcome and update hypothesis confidence."""
+
+    settings = _settings()
+    try:
+        record = repository(settings).load(investigation_id)
+    except (FileNotFoundError, RecordFormatError):
+        typer.echo(f"No saved investigation named {investigation_id}.")
+        raise typer.Exit(1) from None
+
+    if not record.active_hypotheses and (
+        record.selected_action is None or not record.selected_action.hypothesis_ids
+    ):
+        typer.echo("This investigation has no hypotheses to evaluate with an experiment result.")
+        raise typer.Exit(1)
+
+    if record.selected_action is not None:
+        typer.echo(f"Action under test: {record.selected_action.statement}")
+        typer.echo(f"  Expected signal: {record.selected_action.expected_observation}")
+        typer.echo(f"  Disconfirming signal: {record.selected_action.disconfirming_observation}")
+    for hypothesis in record.active_hypotheses:
+        typer.echo(
+            f"Hypothesis {hypothesis.id} ({hypothesis.uncertainty.level.value} confidence): "
+            f"{hypothesis.statement}"
+        )
+
+    prompt = experiment_result_prompt(
+        investigation_id=record.id,
+        revision=decision_revision(record, DecisionKind.EXPERIMENT_RESULT),
+    )
+    if choice is not None:
+        attempt = submit_decision(prompt, choice, custom_answer=custom)
+        if attempt.error is not None:
+            typer.echo(attempt.error)
+            raise typer.Exit(2)
+    else:
+        attempt = _present_decision(prompt)
+    assert attempt.selection is not None
+    if attempt.selection.letter is ChoiceLetter.D:
+        typer.echo("No experiment result was recorded.")
+        return
+
+    async def _record() -> OrchestrationView:
+        async with orchestrator_context(settings, live=False) as orchestrator:
+            return await orchestrator.record_experiment_result(
+                record.id,
+                raw_choice=attempt.selection.letter,
+                observation=observation,
+                procedure=procedure,
+                reproducibility_notes=reproducibility,
+                custom_answer=attempt.custom_answer,
+            )
+
+    view = asyncio.run(_record())
+    if view.error is not None:
+        typer.echo(view.error)
+        raise typer.Exit(1)
+    latest_evidence = view.record.epistemic_items[-1]
+    typer.echo(f"\nRecorded {latest_evidence.id}: {latest_evidence.statement}")
+    for hypothesis in view.record.active_hypotheses:
+        typer.echo(
+            f"Updated {hypothesis.id}: {hypothesis.uncertainty.level.value} confidence — "
+            f"{hypothesis.uncertainty.rationale}"
+        )
 
 
 @app.command("list")

@@ -33,6 +33,7 @@ class DecisionKind(StrEnum):
     FOCUS_CHECKPOINT = "focus_checkpoint"
     EVIDENCE_CHECKPOINT = "evidence_checkpoint"
     ACTION_CHECKPOINT = "action_checkpoint"
+    EXPERIMENT_RESULT = "experiment_result"
     PAUSE_RESUME = "pause_resume"
     RECOVERY = "recovery"
 
@@ -254,6 +255,60 @@ def local_continuation_prompt(*, investigation_id: str) -> DecisionPrompt:
     )
 
 
+def experiment_result_prompt(
+    *,
+    investigation_id: str,
+    revision: int = 0,
+) -> DecisionPrompt:
+    """Ask how a real-world test or observation bore on the active hypotheses."""
+
+    return DecisionPrompt(
+        id=f"{investigation_id}-experiment_result-v1-r{revision}",
+        kind=DecisionKind.EXPERIMENT_RESULT,
+        question="What did the real-world test or observation show?",
+        options=(
+            DecisionOption(
+                letter=ChoiceLetter.A,
+                label="Confirmed expected signal",
+                description=(
+                    "Record an experiment_result evidence item supporting the tested "
+                    "hypotheses and raise their confidence to high."
+                ),
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.B,
+                label="Observed disconfirming signal",
+                description=(
+                    "Record an experiment_result evidence item contradicting the tested "
+                    "hypotheses and lower their confidence to low."
+                ),
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.C,
+                label="Inconclusive or mixed outcome",
+                description=(
+                    "Record an experiment_result evidence item qualifying the tested "
+                    "hypotheses and set their confidence to medium."
+                ),
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.D,
+                label="Cancel without recording",
+                description="Leave the canonical investigation record unchanged.",
+            ),
+            DecisionOption(
+                letter=ChoiceLetter.E,
+                label="Custom outcome and note",
+                description=(
+                    "Record your custom observation as an experiment_result evidence item "
+                    "and update the tested hypotheses."
+                ),
+                accepts_custom_input=True,
+            ),
+        ),
+    )
+
+
 __all__ = [
     "ChoiceLetter",
     "DecisionAttempt",
@@ -261,6 +316,7 @@ __all__ = [
     "DecisionOption",
     "DecisionPrompt",
     "depth_mode_prompt",
+    "experiment_result_prompt",
     "local_continuation_prompt",
     "normalize_choice",
     "parse_custom_depth",

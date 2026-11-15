@@ -295,3 +295,38 @@ def test_config_check_reports_missing_settings_without_secrets(
     assert result.exit_code == 1
     assert "FORGE_MODEL_SKEPTIC" in result.output
     assert "test-key-never-used" not in result.output
+
+
+def test_record_result_cli_logs_outcome_with_single_letter_choice_and_updates_hypothesis(
+    cli_environment: Path,
+) -> None:
+    started = runner.invoke(
+        app,
+        ["investigate", "--seed", "Does insulation halve cooling rate?", "--mode", "quick"],
+        input="D\nA\nA\nA\n",
+    )
+    assert started.exit_code == 0, started.output
+    match = re.search(r"inv_[a-z0-9]+", started.output)
+    assert match is not None
+    inv_id = match.group()
+
+    recorded = runner.invoke(
+        app,
+        [
+            "record-result",
+            inv_id,
+            "--observation",
+            "Cooling rate dropped by only 12%, disconfirming the 50% prediction.",
+        ],
+        input="B\n",
+    )
+    assert recorded.exit_code == 0, recorded.output
+    assert "Recorded epi_experiment_result_1" in recorded.output
+    assert "low confidence" in recorded.output
+
+    record = MarkdownInvestigationRepository(cli_environment / "outputs" / "investigations").load(
+        inv_id
+    )
+    assert record.active_hypotheses[0].uncertainty.level.value == "low"
+    assert record.epistemic_items[-1].id == "epi_experiment_result_1"
+    assert record.epistemic_items[-1].verification.value == "user_attested"
