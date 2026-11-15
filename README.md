@@ -53,8 +53,8 @@ uv run forge list
 
 Supplying `--mode quick`, `--mode standard`, or `--mode deep` is available for scripted use. When
 the flag is omitted, the interactive A-E mode question is used. `--source` accepts a regular UTF-8
-`.txt`, `.md`, or `.markdown` file up to 1 MB. `--prior` creates a traceable follow-up from a saved
-investigation.
+`.txt`, `.md`, or `.markdown` file up to 1 MB (non-regular files such as FIFOs are rejected immediately).
+`--prior` creates a traceable follow-up from a saved investigation.
 
 Launch the graphical adapter:
 
@@ -120,7 +120,10 @@ uv run forge rebuild-index
 
 If a run is paused or interrupted, use `uv run forge resume <id>` or select the saved record in
 Streamlit. The application reopens the first unfinished checkpoint and does not repeat completed
-deterministic stages. Provider failure and exhausted-budget prompts preserve the same record.
+deterministic stages. Provider failure and exhausted-budget prompts preserve the same record. If a
+process stop, cancellation, or save failure occurs during an active live stage, a durable pre-call marker
+records the uncertainty; on restart, Forge halts automatic replay, reports the unconfirmed spend, and
+requires a fresh bounded approval before retrying live, or lets you continue locally.
 
 ## Verification
 

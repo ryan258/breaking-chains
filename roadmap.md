@@ -12,7 +12,7 @@ All core requirements from the [technical specification](docs/spec.md) and [impl
 
 ### Core Architecture & Execution
 - **Dual Interface Parity:** Uniform domain orchestrator powering both the interactive terminal CLI (`forge investigate`, `forge resume`) and the local Streamlit graphical interface.
-- **Strict A–E Decision Protocol:** Single-letter decision contract enforced uniformly across mode selection, live run authorization, source consent, checkpoint approvals, pause/resume, and recovery.
+- **Strict A–E Decision Protocol:** Single-letter decision contract enforced uniformly across mode selection, live run authorization, source consent, checkpoint approvals, pause/resume, and recovery. In Streamlit, open custom-answer editors are isolated so selecting standard A–D options ignores unsubmitted drafts.
 - **Deterministic Preview Mode:** Synthetic offline execution mode enabling end-to-end testing, training, and UI verification without API credentials or network access.
 - **Dynamic Depth Policies:**
   - **Quick:** 8 calls, 2,400 max output tokens/call, 2 candidates / 1 alternative, 0 revision cycles, no prior-work retrieval.
@@ -28,7 +28,8 @@ All core requirements from the [technical specification](docs/spec.md) and [impl
 
 ### Safety, Privacy & Persistence
 - **Scoped Live Budget Batches (`ApprovalBatch`):** Live execution approvals bind to immutable displayed ceilings; unused calls are never banked.
-- **Strict Source Isolation:** Local primary sources require affirmative consent before transmission; per-call input text capped at 40,000 characters.
+- **Durable Pre-Call Markers & Interruption Recovery:** Live specialist calls record a durable pre-call attempt marker (`PendingModelAttempt`) before crossing provider boundaries. If a hard stop, cancellation, or save failure occurs, recovery halts automatic replay, reports the unconfirmed spend, and requires a fresh bounded approval before retrying live (or explicit local preview continuation).
+- **Strict Source Isolation & Safe Ingestion:** Local primary sources require affirmative consent before transmission; per-call input text capped at 40,000 characters; files open with non-blocking flags to immediately reject FIFOs and named pipes without hanging.
 - **Zero Secret Leakage:** Complete exclusion of API credentials from logs, SQLite projections, Markdown records, error messages, and trace artifacts.
 - **Canonical Markdown & Disposable SQLite:** Markdown files with embedded versioned JSON blocks act as the single source of truth; SQLite acts solely as a disposable, rebuildable search index.
 - **Accessible & Safe Reporting:** Shareable HTML and Kids HTML reports scrub local file paths, API receipts, and raw JSON records, featuring embedded print styles.

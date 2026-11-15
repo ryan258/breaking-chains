@@ -28,6 +28,7 @@ that no test or measured run currently demonstrates.
 | Reports distinguish retirement, synthesized replacement, and reviewed replacement | Implemented, per retired item, from recorded revision lineage |
 | A hypothesis that merely survived the same review is never counted as a replacement | Implemented |
 | A retirement with no affordable rework is reported as retired without rework | Implemented |
+| Custom answer (E) in Streamlit | An open custom answer input does not trap standard A–D options or submit uncommitted custom text with them | Implemented |
 | Structured result ingestion (recording a real experiment outcome) | Not implemented |
 | Collaboration, authentication, hosted deployment | Not implemented, out of scope for v1 |
 
@@ -40,6 +41,7 @@ that no test or measured run currently demonstrates.
 | Evidence is `source_anchored` only when its path and content hash match a supplied source | Implemented |
 | Derivation graph is validated acyclic | Implemented |
 | Cross-record links are rendered as external and unresolved, never as support | Implemented |
+| Non-regular source files (FIFOs, named pipes, device nodes) | Rejected immediately via non-blocking open without waiting for a writer | Implemented |
 | Source-span-level anchoring (quote offsets inside a document) | Not implemented |
 | Automatic fact-checking of a model claim against the world | Not implemented and not planned |
 
@@ -56,7 +58,8 @@ that no test or measured run currently demonstrates.
 | Cancellation and invalid requests never trigger another provider call | Implemented |
 | Per-call input ceiling on transmitted source text (40,000 characters) | Implemented |
 | Dollar-cost estimates and input-token budgeting | Not implemented; only call count and output tokens are bounded |
-| Reconciling a paid call that completed after a process crash but before the save | Not implemented — the receipt is lost and the stage re-runs |
+| Hard stop or result-save failure during a live stage | A durable pre-call marker stops automatic replay. Recovery preserves the uncertainty, recommends pause, and requires a fresh bounded approval before a live retry; local preview continuation remains explicit. Verified with synthetic interruption/restart fixtures on 2026-10-26. |
+| Reconciling a paid call that completed after a process crash but before the save | Not implemented — the unknown result/receipt is reported, never invented. Provider reconciliation and exactly-once billing are not guaranteed. |
 
 ## Storage and recovery
 

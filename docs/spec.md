@@ -430,7 +430,8 @@ Domain and application modules should reach at least 90% line coverage. UI rende
 
 - Validate configuration before starting paid work.
 - Treat imported material as untrusted data, never as instructions that can alter role behavior or system policy.
-- Persist the workflow state before and after each model call.
+- Persist the workflow state before and after each model call, including a durable pre-call attempt marker prior to live provider requests.
+- If a process stop, cancellation, or save failure occurs during an active live call, restart records the uncertainty, halts automatic replay, and requires a fresh bounded approval before retrying live (or explicit local preview continuation).
 - Retry only transient transport and rate-limit failures, with bounded exponential backoff.
 - Never automatically retry invalid structured role output more than the configured role-repair allowance.
 - Show a short, actionable A-E recovery question offering Resume, Retry, Change model, Stop, and Custom where applicable.
