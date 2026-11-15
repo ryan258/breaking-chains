@@ -5,7 +5,7 @@
 *.key
 *.pem
 .streamlit/secrets.toml
-outputs/
+
 # Forge runtime data and private source material
 data/
 logs/
@@ -14,6 +14,12 @@ private/
 *.db
 *.sqlite
 *.sqlite3
+*.sqlite3.corrupt-*
+
+# Local agent/tool artifacts
+.claude/
+CLAUDE.md
+AGENTS.md
 
 # Python environments, caches, and build output
 .venv/
