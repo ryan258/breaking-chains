@@ -40,10 +40,10 @@ All core requirements from the [technical specification](docs/spec.md) and [impl
 
 Focus: Enhancing empirical precision, local editing workflows, and platform compatibility.
 
-- [ ] **Source-Span Anchoring:**
+- [x] **Source-Span Anchoring:**
   - Ground evidence items to specific byte, character, and line ranges within ingested `.md`/`.txt` primary sources.
   - Provide visual highlight citations in the Streamlit reader.
-- [ ] **Empirical Result Ingestion:**
+- [x] **Empirical Result Ingestion:**
   - Add `forge record-result <inv_id>` command to document real-world experimental results back into the case file.
   - Support updating hypothesis confidence based on observed experimental results.
 - [ ] **Interactive Record Correction (`forge repair` / `forge edit`):**

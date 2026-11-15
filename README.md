@@ -14,8 +14,9 @@ Two things worth knowing up front:
   specialists that produce one fixed generic chain regardless of the seed. It proves the
   workflow, not the reasoning, and every preview record and export says so on its face.
 - **A model's evidence is unverified by default.** Forge marks an evidence item as anchored
-  only when it matches a supplied source by path and content hash. Everything else stays
-  `unverified`, including well-formed measurements the model asserts.
+  only when it matches a supplied source by path and content hash. When a verbatim quote is
+  extracted, Forge computes exact UTF-8 character, byte, and line offsets (`SourceSpan`) against
+  the local source file; fabricated or unmatched quotes remain `unverified`.
 
 ## Quick start
 
@@ -48,13 +49,19 @@ uv run forge investigate --seed "Why does this system oscillate?"
 uv run forge investigate --seed "What follows from these notes?" --source ./notes.md
 uv run forge investigate --seed "What should we test next?" --prior inv_example
 uv run forge resume inv_example
+uv run forge record-result inv_example --observation "Measured cooling rate dropped by only 12%."
 uv run forge list
 ```
 
 Supplying `--mode quick`, `--mode standard`, or `--mode deep` is available for scripted use. When
 the flag is omitted, the interactive A-E mode question is used. `--source` accepts a regular UTF-8
 `.txt`, `.md`, or `.markdown` file up to 1 MB (non-regular files such as FIFOs are rejected immediately).
-`--prior` creates a traceable follow-up from a saved investigation.
+When source quotes are extracted, Forge computes verified UTF-8 character, byte, and line spans (`SourceSpan`).
+`--prior` creates a traceable follow-up from a saved investigation, carrying forward surviving hypotheses
+and empirical results.
+`uv run forge record-result <id>` records a real-world test outcome against tested hypotheses using
+interactive A–E decisions (or `--choice`, `--observation`, `--procedure`, and `--reproducibility` options),
+updating hypothesis confidence and appending a `user_attested` `experiment_result` evidence item.
 
 Launch the graphical adapter:
 
@@ -64,7 +71,8 @@ uv run streamlit run src/forge/ui/streamlit_app.py
 
 The checked-in Streamlit configuration binds to `127.0.0.1`, enables XSRF protection, and limits
 uploads to 1 MB. Do not expose this version-one interface on a LAN or public host: it deliberately
-has no authentication, deployment, or multi-user behavior.
+has no authentication, deployment, or multi-user behavior. In Streamlit, an integrated source citation
+highlight reader displays verified source spans, and an A–E experiment result recorder logs empirical outcomes.
 
 Saved investigations can be downloaded from Streamlit as Markdown, HTML, HTML for kids, or plain text. Markdown
 remains the canonical local record used for resume and index rebuild; HTML, HTML for kids, and text downloads are

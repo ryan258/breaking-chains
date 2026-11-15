@@ -29,7 +29,7 @@ that no test or measured run currently demonstrates.
 | A hypothesis that merely survived the same review is never counted as a replacement | Implemented |
 | A retirement with no affordable rework is reported as retired without rework | Implemented |
 | Custom answer (E) in Streamlit | An open custom answer input does not trap standard A–D options or submit uncommitted custom text with them | Implemented |
-| Structured result ingestion (recording a real experiment outcome) | Not implemented |
+| Structured result ingestion (recording a real experiment outcome) | Implemented (`forge record-result` and Streamlit A–E result recorder append `user_attested` `experiment_result` evidence, link it to tested hypotheses, update hypothesis confidence, and carry empirical outcomes into `--prior` follow-up cases) |
 | Collaboration, authentication, hosted deployment | Not implemented, out of scope for v1 |
 
 ## Evidence and epistemics
@@ -42,7 +42,7 @@ that no test or measured run currently demonstrates.
 | Derivation graph is validated acyclic | Implemented |
 | Cross-record links are rendered as external and unresolved, never as support | Implemented |
 | Non-regular source files (FIFOs, named pipes, device nodes) | Rejected immediately via non-blocking open without waiting for a writer | Implemented |
-| Source-span-level anchoring (quote offsets inside a document) | Not implemented |
+| Source-span-level anchoring (quote offsets inside a document) | Implemented (`SourceSpan` verifies exact UTF-8 character, byte, and 1-based line ranges against the local source file, rejects fabricated quotes, and renders highlighted source citations in Streamlit) |
 | Automatic fact-checking of a model claim against the world | Not implemented and not planned |
 
 ## Spend and safety

@@ -163,9 +163,9 @@ Epistemic items belong to distinct categories that must never be collapsed:
 Allowed `evidence` types are:
 
 - `direct_observation`: something the user directly perceived or recorded;
-- `primary_source`: a supplied original document or first-hand record;
+- `primary_source`: a supplied original document or first-hand record, optionally carrying a verbatim `quote` and an application-verified `SourceSpan` (`start_char`, `end_char`, `start_byte`, `end_byte`, `start_line`, `end_line`) resolved against the local UTF-8 source;
 - `measurement`: a value with method, unit, and conditions;
-- `experiment_result`: an outcome with procedure and reproducibility notes.
+- `experiment_result`: an outcome with procedure and reproducibility notes, including user-attested empirical outcomes recorded after an action or test is executed.
 
 Allowed `exploratory_item` types are:
 
@@ -238,9 +238,13 @@ uv run forge investigate
 The CLI supports:
 
 ```text
-uv run forge investigate [--mode quick|standard|deep] [--seed TEXT] [--source PATH]
+uv run forge investigate [--mode quick|standard|deep] [--seed TEXT] [--source PATH] [--prior INVESTIGATION_ID]
 uv run forge resume INVESTIGATION_ID
+uv run forge record-result INVESTIGATION_ID [--observation TEXT] [--procedure TEXT] [--reproducibility TEXT] [--choice A-E]
 uv run forge list [--status STATUS]
+uv run forge search QUERY [--category CATEGORY]
+uv run forge show INVESTIGATION_ID
+uv run forge rebuild-index
 uv run forge config-check
 ```
 
@@ -262,6 +266,8 @@ The basic interface contains:
 - large A-E buttons for every user decision;
 - visible current stage and completed-stage list;
 - concise evidence, premise, challenge, and action review panels;
+- source citation highlight reader showing verified character, byte, and line spans inside local primary sources;
+- an A-E experiment result recorder to log real-world test outcomes and update hypothesis confidence;
 - a custom-answer field revealed only after selecting E;
 - a link or control to open the saved Markdown record.
 
