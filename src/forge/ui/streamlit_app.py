@@ -245,6 +245,9 @@ def _decision_buttons(
         if selected is ChoiceLetter.E:
             st.session_state.custom_prompt_id = prompt.id
             st.rerun()
+        if selected is not None:
+            # An open E editor must not trap A-D or submit its draft with them.
+            return selected, None
         custom = None
         if st.session_state.get("custom_prompt_id") == prompt.id:
             custom = st.text_area("Custom answer", key="custom_answer")
