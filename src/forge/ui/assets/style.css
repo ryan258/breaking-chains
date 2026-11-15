@@ -194,6 +194,33 @@ code {
   background: #100f0d !important;
 }
 
+.forge-source-reader {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--forge-paper);
+  background: #100f0d;
+  border: 1px solid var(--forge-border);
+  border-radius: 2px;
+  padding: 1rem 1.25rem;
+  font-family: var(--forge-copy);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+mark.forge-citation-highlight {
+  color: #17130d;
+  background: var(--forge-focus);
+  border-radius: 2px;
+  padding: 0.08rem 0.28rem;
+  font-weight: 600;
+}
+
+sup.forge-citation-badge {
+  color: var(--forge-paper-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+}
+
 .st-key-case_start h2,
 .st-key-case_archive h2 {
   border-bottom: 1px solid rgb(143 116 71 / 55%);

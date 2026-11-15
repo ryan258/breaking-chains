@@ -9,6 +9,8 @@ from forge.domain.epistemics import (
     Evidence,
     ExploratoryItem,
     Premise,
+    PrimarySourceDetails,
+    format_source_span,
     group_epistemic_items,
 )
 from forge.domain.investigation import WorkflowStage
@@ -100,6 +102,12 @@ def review_sections(record: InvestigationRecord) -> tuple[ReviewSection, ...]:
             )
             if item.provenance.locator:
                 detail += f" ({item.provenance.locator})"
+            if (
+                isinstance(item.details, PrimarySourceDetails)
+                and item.details.span is not None
+                and format_source_span(item.details.span) != item.provenance.locator
+            ):
+                detail += f" [{format_source_span(item.details.span)}]"
         elif isinstance(item, Premise):
             detail = f" — origin: {item.origin}"
         elif isinstance(item, DerivedClaim):

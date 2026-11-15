@@ -160,6 +160,29 @@ async def confirm_and_resume_live(
         return await orchestrator.resume(record.id, execution_mode=ExecutionMode.LIVE)
 
 
+async def record_experiment_result(
+    settings: ForgeSettings,
+    record: InvestigationRecord,
+    *,
+    choice: ChoiceLetter,
+    observation: str | None = None,
+    procedure: str | None = None,
+    reproducibility_notes: str | None = None,
+    custom_answer: str | None = None,
+) -> OrchestrationView:
+    """Persist a user-attested experiment outcome through the shared orchestrator."""
+
+    async with orchestrator_context(settings, live=False) as orchestrator:
+        return await orchestrator.record_experiment_result(
+            record.id,
+            raw_choice=choice,
+            observation=observation,
+            procedure=procedure,
+            reproducibility_notes=reproducibility_notes,
+            custom_answer=custom_answer,
+        )
+
+
 def cache_uploaded_source(settings: ForgeSettings, uploaded) -> LocalSourceReference | None:
     """Persist an uploaded local source privately so later consent remains resumable."""
 
@@ -186,6 +209,7 @@ __all__ = [
     "cache_uploaded_source",
     "confirm_and_resume_live",
     "load_quarantined_model_response",
+    "record_experiment_result",
     "resume_investigation",
     "resume_deterministically",
     "run",

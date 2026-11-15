@@ -12,18 +12,30 @@ from forge.application.decisions import (
     DecisionKind,
     DecisionPrompt,
     depth_mode_prompt,
+    experiment_result_prompt,
     local_continuation_prompt,
     parse_custom_depth,
     pause_resume_prompt,
     submit_decision,
 )
+from forge.application.orchestrator import decision_revision
 from forge.application.runtime import budget_policy, filter_records, projection, repository
-from forge.application.source_ingestion import SourceImportError
+from forge.application.source_ingestion import (
+    SourceImportError,
+    import_local_source,
+    render_highlighted_source,
+)
 from forge.config import (
     ConfigurationError,
     ForgeSettings,
     load_settings,
     safe_configuration_summary,
+)
+from forge.domain.epistemics import (
+    Evidence,
+    EvidenceVerification,
+    PrimarySourceDetails,
+    format_source_span,
 )
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
 from forge.exports import ExportFormat, export_record
@@ -32,6 +44,7 @@ from forge.ui.services import (
     cache_uploaded_source,
     confirm_and_resume_live,
     load_quarantined_model_response,
+    record_experiment_result,
     resume_deterministically,
     resume_investigation,
     run,
@@ -522,6 +535,8 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
             else:
                 st.caption("Nothing recorded yet.")
 
+    _render_source_citations(record)
+
     record_path = repository(settings).root / f"{record.id}.md"
     if record_path.is_file():
         with st.expander("View saved Markdown record"):
@@ -615,6 +630,8 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
                 st.session_state.notice = custom or "The investigation remains paused."
                 st.session_state.pop("custom_prompt_id", None)
                 st.rerun()
+        else:
+            _render_result_recorder(settings, record)
         return
     if (
         record.pending_decision.kind is DecisionKind.RECOVERY
@@ -655,6 +672,110 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
     if view.error:
         st.session_state.notice = view.error
     st.session_state.pop("custom_prompt_id", None)
+    st.rerun()
+
+
+def _render_source_citations(record: InvestigationRecord) -> None:
+    """Display local primary sources with visual highlight badges for verified spans."""
+
+    if not record.source_references:
+        return
+    with st.expander("Source citation highlights"):
+        for source in record.source_references:
+            source_name = Path(source.path).name
+            try:
+                imported = import_local_source(Path(source.path))
+            except SourceImportError:
+                st.caption(f"{source_name}: local source file is currently unavailable.")
+                continue
+            if imported.reference.sha256 != source.sha256:
+                st.warning(f"{source_name}: local source changed since its SHA-256 was recorded.")
+                continue
+            anchored = [
+                item
+                for item in record.epistemic_items
+                if isinstance(item, Evidence)
+                and item.verification is EvidenceVerification.SOURCE_ANCHORED
+                and isinstance(item.details, PrimarySourceDetails)
+                and item.details.source_reference == source.path
+                and item.details.content_hash == source.sha256
+                and item.details.span is not None
+            ]
+            st.caption(f"Source: {source_name} · {len(anchored)} span-anchored citation(s)")
+            for item in anchored:
+                assert isinstance(item.details, PrimarySourceDetails)
+                assert item.details.span is not None
+                st.markdown(
+                    f"- **{markdown_inline_text(item.id)}** "
+                    f"({markdown_inline_text(format_source_span(item.details.span))}): "
+                    f'"{markdown_inline_text(item.details.quote or item.statement)}"'
+                )
+            st.html(
+                render_highlighted_source(
+                    imported.content,
+                    record.epistemic_items,
+                    source_path=source.path,
+                    source_sha256=source.sha256,
+                )
+            )
+
+
+def _render_result_recorder(settings: ForgeSettings, record: InvestigationRecord) -> None:
+    """Allow recording a real-world experiment outcome with A-E choices."""
+
+    has_hypotheses = bool(record.active_hypotheses) or bool(
+        record.selected_action and record.selected_action.hypothesis_ids
+    )
+    if not has_hypotheses:
+        return
+    if st.session_state.get("recording_result_id") != record.id:
+        if st.button("Record experiment result", key="open_record_result"):
+            st.session_state.recording_result_id = record.id
+            st.rerun()
+        return
+
+    observation = st.text_input(
+        "Observed outcome (optional — defaults to the chosen A–C signal)",
+        key="result_observation",
+    )
+    procedure = st.text_input(
+        "Procedure notes (optional)",
+        key="result_procedure",
+    )
+    reproducibility = st.text_input(
+        "Reproducibility notes (optional)",
+        key="result_reproducibility",
+    )
+    prompt = experiment_result_prompt(
+        investigation_id=record.id,
+        revision=decision_revision(record, DecisionKind.EXPERIMENT_RESULT),
+    )
+    choice, custom = _decision_buttons(prompt)
+    if choice is None:
+        return
+    if choice is ChoiceLetter.D:
+        st.session_state.pop("recording_result_id", None)
+        st.session_state.pop("custom_prompt_id", None)
+        st.session_state.notice = "No experiment result was recorded."
+        st.rerun()
+    view = run(
+        record_experiment_result(
+            settings,
+            record,
+            choice=choice,
+            observation=observation,
+            procedure=procedure,
+            reproducibility_notes=reproducibility,
+            custom_answer=custom,
+        )
+    )
+    st.session_state.pop("recording_result_id", None)
+    st.session_state.pop("custom_prompt_id", None)
+    if view.error:
+        st.session_state.notice = view.error
+    else:
+        latest = view.record.epistemic_items[-1]
+        st.session_state.notice = f"Recorded {latest.id} and updated tested hypothesis confidence."
     st.rerun()
 
 

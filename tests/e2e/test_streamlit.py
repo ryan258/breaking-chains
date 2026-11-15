@@ -506,3 +506,58 @@ def test_streamlit_defaults_to_loopback_binding() -> None:
     assert 'backgroundColor = "#0c0b09"' in config
     assert 'secondaryBackgroundColor = "#161411"' in config
     assert 'textColor = "#e7d5b0"' in config
+
+
+def test_streamlit_records_experiment_result_and_renders_source_citation_highlights(
+    streamlit_environment: Path,
+) -> None:
+    from typer.testing import CliRunner
+
+    from forge.cli import app
+
+    source_file = streamlit_environment / "thermal-notes.md"
+    source_file.write_text(
+        "Measured heat flux dropped by 42% after sealing the flange.\nSecond observation line.\n",
+        encoding="utf-8",
+    )
+    started = CliRunner().invoke(
+        app,
+        [
+            "investigate",
+            "--seed",
+            "Does flange sealing explain the heat-flux drop?",
+            "--mode",
+            "quick",
+            "--source",
+            str(source_file),
+        ],
+        input="D\nA\nA\nA\nA\n",
+    )
+    assert started.exit_code == 0, started.output
+
+    at = app_test().run()
+    saved_option = next(
+        option
+        for option in at.selectbox(key="saved_record").options
+        if option.startswith("Does flange sealing")
+    )
+    at.selectbox(key="saved_record").select(saved_option)
+    at.button(key="resume_saved").click().run()
+
+    assert "Source citation highlights" in [expander.label for expander in at.expander]
+    assert any("epi\\_source\\_span\\_0\\_1" in md.value for md in at.markdown)
+
+    assert at.button(key="open_record_result").label == "Record experiment result"
+    at.button(key="open_record_result").click().run()
+    at.text_input(key="result_observation").input(
+        "Bench repeat confirmed a 41% drop across two sealed flanges."
+    )
+    at.button(key="decision_A").click().run()
+
+    assert not at.exception
+    assert any("Recorded epi_experiment_result_1" in info.value for info in at.info)
+    record = MarkdownInvestigationRepository(
+        streamlit_environment / "outputs/investigations"
+    ).list_records()[0]
+    assert record.active_hypotheses[0].uncertainty.level.value == "high"
+    assert record.epistemic_items[-1].id == "epi_experiment_result_1"
