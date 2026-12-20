@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from forge.application.decisions import DecisionKind
 from forge.cli import app
+from forge.domain.decisions import DecisionKind
 from forge.domain.investigation import WorkflowStage
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.sqlite import SQLiteProjection

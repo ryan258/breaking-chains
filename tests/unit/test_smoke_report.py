@@ -1,12 +1,8 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from forge.gateways.model import (
-    ModelReceipt,
-    ModelResult,
-    ModelRole,
-    ModelUsage,
-)
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
+from forge.gateways.model import ModelResult
 from forge.smoke_report import render_smoke_report
 
 

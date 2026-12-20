@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from forge.application.budgets import DepthBudget, live_run_confirmation_prompt
-from forge.application.decisions import (
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionAttempt,
     DecisionKind,
@@ -28,7 +28,7 @@ from forge.domain.epistemics import (
     Provenance,
 )
 from forge.domain.investigation import DepthMode, InvestigationWorkflow, WorkflowStage
-from forge.gateways.model import ModelReceipt, ModelRole, ModelUsage
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
 from forge.persistence.markdown import (
     MarkdownInvestigationRepository,
     RecordFormatError,

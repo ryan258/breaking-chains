@@ -3,17 +3,17 @@ from pathlib import Path
 
 import pytest
 
-from forge.application.decisions import (
+from forge.application.source_ingestion import (
+    SourceIntegrityError,
+    import_local_source,
+    source_messages_for_record,
+)
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionAttempt,
     DecisionKind,
     DecisionOption,
     DecisionPrompt,
-)
-from forge.application.source_ingestion import (
-    SourceIntegrityError,
-    import_local_source,
-    source_messages_for_record,
 )
 from forge.domain.epistemics import (
     Confidence,

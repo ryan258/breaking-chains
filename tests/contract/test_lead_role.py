@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from forge.application.decisions import ChoiceLetter, DecisionKind
 from forge.application.source_ingestion import import_local_source
+from forge.domain.decisions import ChoiceLetter, DecisionKind
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.persistence.metadata import InvestigationRecord
 from forge.roles.lead import LEAD_PROMPT_VERSION, build_lead_request, parse_lead_output
 
@@ -100,11 +100,11 @@ def test_hostile_approved_source_remains_delimited_user_data(tmp_path: Path) -> 
 
 
 def record_for_approved_source(record: InvestigationRecord, source_reference):
-    from forge.application.decisions import DecisionAttempt
-    from forge.application.orchestrator import _decision_prompt
+    from forge.application.orchestrator import checkpoint_decision_prompt
+    from forge.domain.decisions import DecisionAttempt
     from forge.domain.investigation import WorkflowStage
 
-    consent_prompt = _decision_prompt(record, WorkflowStage.SOURCE_CONSENT)
+    consent_prompt = checkpoint_decision_prompt(record, WorkflowStage.SOURCE_CONSENT)
     approval = DecisionAttempt(prompt=consent_prompt, selection=consent_prompt.options[0])
     return record.model_copy(
         update={

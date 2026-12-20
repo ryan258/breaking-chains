@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from forge.application.orchestrator import InvestigationOrchestrator
+from forge.application.preview_runner import DeterministicSpecialistRunner
 from forge.application.source_ingestion import (
     import_local_source,
     render_highlighted_source,
@@ -20,7 +21,6 @@ from forge.domain.epistemics import (
 )
 from forge.domain.investigation import DepthMode, WorkflowStage
 from forge.exports import ExportFormat, export_record
-from forge.gateways.fake import DeterministicSpecialistRunner
 from forge.persistence.markdown import (
     MarkdownInvestigationRepository,
     key_findings,

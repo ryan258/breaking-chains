@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from forge.application.decisions import (
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionAttempt,
     DecisionKind,

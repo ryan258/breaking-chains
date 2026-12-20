@@ -5,7 +5,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from forge.gateways.model import FailureKind, ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import FailureKind, ModelMessage, ModelRequest
 from forge.gateways.openrouter import OpenRouterGateway
 from forge.observability.trace import TraceWriter
 from forge.roles.researcher import ResearcherRoleOutput

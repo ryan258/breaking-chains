@@ -12,9 +12,9 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from forge.application.budgets import DepthBudget, live_approval_scope
-from forge.application.decisions import ChoiceLetter, submit_decision
 from forge.application.runtime import orchestrator_context
 from forge.config import load_settings
+from forge.domain.decisions import ChoiceLetter, submit_decision
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import ExecutionMode, InvestigationRecord

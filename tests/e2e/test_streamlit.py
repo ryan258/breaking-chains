@@ -5,10 +5,11 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from forge.application.budgets import DepthBudget, live_run_confirmation_prompt
-from forge.application.decisions import submit_decision
 from forge.application.orchestrator import _recovery_prompt
+from forge.domain.decisions import submit_decision
 from forge.domain.investigation import DepthMode, InvestigationWorkflow, WorkflowStage
-from forge.gateways.model import FailureKind, ModelReceipt, ModelRole, ModelUsage
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
+from forge.gateways.model import FailureKind
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import InvestigationRecord
 from forge.ui.view_models import markdown_heading_text

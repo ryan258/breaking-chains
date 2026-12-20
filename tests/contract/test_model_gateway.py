@@ -5,15 +5,8 @@ import pytest
 from pydantic import ValidationError
 
 from forge.domain.identifiers import new_call_id
-from forge.gateways.model import (
-    FailureKind,
-    ModelMessage,
-    ModelReceipt,
-    ModelRequest,
-    ModelResult,
-    ModelRole,
-    ModelUsage,
-)
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
+from forge.gateways.model import FailureKind, ModelMessage, ModelRequest, ModelResult
 
 
 def receipt() -> ModelReceipt:

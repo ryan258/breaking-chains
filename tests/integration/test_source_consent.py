@@ -3,12 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from forge.application.decisions import DecisionKind
 from forge.application.orchestrator import InvestigationOrchestrator
+from forge.application.preview_runner import DeterministicSpecialistRunner
 from forge.application.source_ingestion import SourceImportError, import_local_source
+from forge.domain.decisions import DecisionKind
 from forge.domain.epistemics import Evidence, PrimarySourceDetails
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
-from forge.gateways.fake import DeterministicSpecialistRunner
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.sqlite import SQLiteProjection
 from forge.persistence.unit_of_work import InvestigationUnitOfWork

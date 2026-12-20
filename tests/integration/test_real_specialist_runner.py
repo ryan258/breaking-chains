@@ -9,11 +9,12 @@ from forge.application.budgets import (
     DepthBudget,
     live_run_confirmation_prompt,
 )
-from forge.application.decisions import DecisionKind, submit_decision
 from forge.application.orchestrator import InvestigationOrchestrator, _recovery_prompt
 from forge.application.specialists import LiveSpecialistRunError, LiveSpecialistRunner
+from forge.domain.decisions import DecisionKind, submit_decision
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
-from forge.gateways.model import FailureKind, ModelReceipt, ModelResult, ModelRole, ModelUsage
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
+from forge.gateways.model import FailureKind, ModelResult
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import ApprovalBatch, InvestigationRecord
 from forge.persistence.sqlite import SQLiteProjection

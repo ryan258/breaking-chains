@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 
 from forge.application.budgets import DepthBudget, live_run_confirmation_prompt
-from forge.application.decisions import ChoiceLetter, submit_decision
 from forge.application.orchestrator import InvestigationOrchestrator, SpecialistContribution
+from forge.application.preview_runner import DeterministicSpecialistRunner
+from forge.domain.decisions import ChoiceLetter, submit_decision
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
-from forge.gateways.fake import DeterministicSpecialistRunner
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import ChallengeDisposition, SkepticalChallenge
 from forge.persistence.sqlite import SQLiteProjection

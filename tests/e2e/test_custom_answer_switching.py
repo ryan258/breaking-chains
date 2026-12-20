@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from forge.application.decisions import ChoiceLetter
+from forge.domain.decisions import ChoiceLetter
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import ExecutionMode
 

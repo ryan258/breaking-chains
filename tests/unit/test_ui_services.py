@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from forge.gateways.model import ModelReceipt, ModelRole, ModelUsage
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
 from forge.ui.services import load_quarantined_model_response
 
 

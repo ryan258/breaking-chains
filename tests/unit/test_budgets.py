@@ -6,7 +6,7 @@ from forge.application.budgets import (
     DepthBudget,
     live_run_confirmation_prompt,
 )
-from forge.application.decisions import ChoiceLetter, DecisionKind
+from forge.domain.decisions import ChoiceLetter, DecisionKind
 from forge.domain.investigation import DepthMode
 
 

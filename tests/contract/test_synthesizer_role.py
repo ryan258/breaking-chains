@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from forge.domain.epistemics import Confidence, ConfidenceLevel, ExploratoryItem, ExploratoryType
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.persistence.metadata import InvestigationRecord
 from forge.roles.synthesizer import (
     SYNTHESIZER_PROMPT_VERSION,

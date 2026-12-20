@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 
 from forge.application.orchestrator import InvestigationOrchestrator
+from forge.application.preview_runner import DeterministicSpecialistRunner
 from forge.domain.epistemics import ExploratoryItem, ExploratoryType
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
-from forge.gateways.fake import DeterministicSpecialistRunner
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.sqlite import SQLiteProjection
 from forge.persistence.unit_of_work import InvestigationUnitOfWork

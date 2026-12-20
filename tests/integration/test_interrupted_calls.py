@@ -7,16 +7,16 @@ from pathlib import Path
 import pytest
 
 from forge.application.budgets import DepthBudget, live_run_confirmation_prompt
-from forge.application.decisions import DecisionKind, submit_decision
 from forge.application.orchestrator import InvestigationOrchestrator
+from forge.application.preview_runner import DeterministicSpecialistRunner
+from forge.domain.decisions import DecisionKind, submit_decision
 from forge.domain.investigation import (
     DepthMode,
     InvestigationWorkflow,
     WorkflowStage,
     WorkflowStatus,
 )
-from forge.gateways.fake import DeterministicSpecialistRunner
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import ApprovalBatch, ExecutionMode, InvestigationRecord
 from forge.persistence.sqlite import SQLiteProjection
@@ -146,11 +146,14 @@ class SuccessfulLead:
         self.calls = []
 
     async def run(self, role, record):
-        from forge.application.orchestrator import SpecialistContribution, _decision_prompt
+        from forge.application.orchestrator import (
+            SpecialistContribution,
+            checkpoint_decision_prompt,
+        )
 
         self.calls.append(role)
         return SpecialistContribution(
-            decision_prompt=_decision_prompt(record, WorkflowStage.FOCUS_CHECKPOINT)
+            decision_prompt=checkpoint_decision_prompt(record, WorkflowStage.FOCUS_CHECKPOINT)
         )
 
 

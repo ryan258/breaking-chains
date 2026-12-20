@@ -12,15 +12,16 @@ import pytest
 from pydantic import ValidationError
 
 from forge.application.budgets import BudgetPolicy, DepthBudget, live_run_confirmation_prompt
-from forge.application.decisions import (
+from forge.application.orchestrator import InvestigationOrchestrator, SpecialistContribution
+from forge.application.preview_runner import DeterministicSpecialistRunner
+from forge.application.source_ingestion import reasoning_context
+from forge.application.specialists import LiveSpecialistRunError, LiveSpecialistRunner
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionKind,
     parse_custom_depth,
     submit_decision,
 )
-from forge.application.orchestrator import InvestigationOrchestrator, SpecialistContribution
-from forge.application.source_ingestion import reasoning_context
-from forge.application.specialists import LiveSpecialistRunError, LiveSpecialistRunner
 from forge.domain.epistemics import (
     Confidence,
     ConfidenceLevel,
@@ -34,9 +35,9 @@ from forge.domain.epistemics import (
     Provenance,
 )
 from forge.domain.investigation import DepthMode, InvestigationWorkflow, WorkflowStage
+from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
 from forge.exports import ExportFormat, export_record
-from forge.gateways.fake import DeterministicSpecialistRunner
-from forge.gateways.model import FailureKind, ModelReceipt, ModelResult, ModelRole, ModelUsage
+from forge.gateways.model import FailureKind, ModelResult
 from forge.persistence.markdown import (
     MarkdownInvestigationRepository,
     RevisionState,
