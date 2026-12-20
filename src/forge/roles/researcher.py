@@ -21,7 +21,8 @@ from forge.domain.epistemics import (
     Premise,
     PrimarySourceDetails,
 )
-from forge.gateways.model import ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord
 
 RESEARCHER_PROMPT_VERSION = "researcher-epistemics-v1"

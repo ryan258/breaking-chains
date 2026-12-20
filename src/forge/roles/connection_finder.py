@@ -12,7 +12,8 @@ from forge.application.source_ingestion import (
 )
 from forge.domain.epistemics import ExploratoryItem, ExploratoryType
 from forge.domain.identifiers import EpistemicItemId
-from forge.gateways.model import ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord
 
 CONNECTION_PROMPT_VERSION = "connection-finder-v1"

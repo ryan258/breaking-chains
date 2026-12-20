@@ -6,14 +6,15 @@ from dataclasses import replace
 from pydantic import ValidationError
 
 from forge.application.budgets import BudgetExceeded, BudgetPolicy, DepthBudget
-from forge.application.decisions import DecisionKind
 from forge.application.orchestrator import (
     SpecialistContribution,
     SpecialistExecutionError,
     decision_revision,
 )
+from forge.domain.decisions import DecisionKind
 from forge.domain.identifiers import new_call_id
-from forge.gateways.model import FailureKind, ModelGateway, ModelReceipt, ModelRole
+from forge.domain.model_calls import ModelReceipt, ModelRole
+from forge.gateways.model import FailureKind, ModelGateway
 from forge.persistence.metadata import ActionProposal, InvestigationRecord
 from forge.roles.connection_finder import build_connection_request, parse_connection_output
 from forge.roles.experiment_designer import build_experiment_request, parse_experiment_output

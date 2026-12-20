@@ -8,10 +8,10 @@ from pathlib import Path
 
 from forge.application.budgets import BudgetPolicy, DepthBudget
 from forge.application.orchestrator import InvestigationOrchestrator
+from forge.application.preview_runner import DeterministicSpecialistRunner
 from forge.application.specialists import LiveSpecialistRunner
 from forge.config import ForgeSettings
-from forge.gateways.fake import DeterministicSpecialistRunner
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.gateways.openrouter import OpenRouterGateway
 from forge.observability.trace import TraceWriter
 from forge.persistence.markdown import MarkdownInvestigationRepository

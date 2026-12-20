@@ -10,7 +10,8 @@ from forge.application.source_ingestion import (
     source_messages_for_record,
 )
 from forge.domain.epistemics import NonEmptyText
-from forge.gateways.model import ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord
 
 EXPERIMENT_PROMPT_VERSION = "experiment-designer-v1"

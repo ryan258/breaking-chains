@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from forge.application.decisions import ChoiceLetter, DecisionAttempt, DecisionKind, DecisionPrompt
+from forge.domain.decisions import ChoiceLetter, DecisionAttempt, DecisionKind, DecisionPrompt
 from forge.domain.epistemics import (
     DerivedClaim,
     EpistemicItem,
@@ -25,7 +25,7 @@ from forge.domain.epistemics import (
 )
 from forge.domain.identifiers import EpistemicItemId, InvestigationId
 from forge.domain.investigation import InvestigationWorkflow, WorkflowStage
-from forge.gateways.model import ModelReceipt, ModelRole
+from forge.domain.model_calls import ModelReceipt, ModelRole
 
 Sha256Digest = Annotated[
     str,

@@ -6,11 +6,12 @@ import asyncio
 import os
 
 from forge.application.budgets import DepthBudget, live_run_confirmation_prompt
-from forge.application.decisions import ChoiceLetter, submit_decision
 from forge.config import load_settings
+from forge.domain.decisions import ChoiceLetter, submit_decision
 from forge.domain.identifiers import new_call_id
 from forge.domain.investigation import DepthMode
-from forge.gateways.model import ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
 from forge.gateways.openrouter import OpenRouterGateway
 from forge.observability.trace import TraceWriter, write_private_file
 from forge.smoke_report import render_smoke_report

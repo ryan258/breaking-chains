@@ -15,7 +15,7 @@ from typing import Protocol
 from pydantic import TypeAdapter, ValidationError
 
 from forge.application.budgets import BudgetExceeded
-from forge.application.decisions import (
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionAttempt,
     DecisionKind,
@@ -47,7 +47,8 @@ from forge.domain.investigation import (
     WorkflowStage,
     WorkflowStatus,
 )
-from forge.gateways.model import FailureKind, ModelReceipt, ModelRole
+from forge.domain.model_calls import ModelReceipt, ModelRole
+from forge.gateways.model import FailureKind
 from forge.persistence.metadata import (
     ActionProposal,
     ActionStatus,
@@ -826,7 +827,10 @@ class InvestigationOrchestrator:
     ) -> InvestigationRecord:
         advanced = record.workflow.advance(stage, at=self._at(record))
         checkpoint = record.model_copy(
-            update={"workflow": advanced, "pending_decision": _decision_prompt(record, stage)}
+            update={
+                "workflow": advanced,
+                "pending_decision": checkpoint_decision_prompt(record, stage),
+            }
         )
         self._store.save(checkpoint)
         return checkpoint
@@ -1079,7 +1083,7 @@ def decision_revision(record: InvestigationRecord, kind: DecisionKind) -> int:
     )
 
 
-def _decision_prompt(record: InvestigationRecord, stage: WorkflowStage) -> DecisionPrompt:
+def checkpoint_decision_prompt(record: InvestigationRecord, stage: WorkflowStage) -> DecisionPrompt:
     kind = InvestigationOrchestrator._expected_decision_kind(stage)
     if kind is None:
         raise ValueError("only checkpoint stages have decision prompts")

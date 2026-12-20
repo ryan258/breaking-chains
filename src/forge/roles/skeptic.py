@@ -9,7 +9,8 @@ from forge.application.source_ingestion import (
     reasoning_context,
     source_messages_for_record,
 )
-from forge.gateways.model import ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord, SkepticalChallenge
 
 SKEPTIC_PROMPT_VERSION = "skeptic-v1"

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from uuid import uuid4
 
-from forge.application.decisions import (
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionKind,
     DecisionOption,

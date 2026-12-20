@@ -12,17 +12,6 @@ from rich.console import Console
 from rich.markdown import Markdown
 
 from forge.application.budgets import live_approval_scope
-from forge.application.decisions import (
-    ChoiceLetter,
-    DecisionAttempt,
-    DecisionKind,
-    DecisionPrompt,
-    depth_mode_prompt,
-    experiment_result_prompt,
-    parse_custom_depth,
-    pause_resume_prompt,
-    submit_decision,
-)
 from forge.application.orchestrator import (
     InvestigationOrchestrator,
     OrchestrationView,
@@ -43,6 +32,17 @@ from forge.config import (
     ForgeSettings,
     load_settings,
     safe_configuration_summary,
+)
+from forge.domain.decisions import (
+    ChoiceLetter,
+    DecisionAttempt,
+    DecisionKind,
+    DecisionPrompt,
+    depth_mode_prompt,
+    experiment_result_prompt,
+    parse_custom_depth,
+    pause_resume_prompt,
+    submit_decision,
 )
 from forge.domain.investigation import DepthMode, WorkflowStatus
 from forge.persistence.markdown import RecordFormatError, render_record

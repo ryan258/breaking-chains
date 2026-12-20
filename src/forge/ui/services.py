@@ -7,18 +7,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from forge.application.decisions import (
+from forge.application.orchestrator import OrchestrationView
+from forge.application.runtime import orchestrator_context
+from forge.application.source_ingestion import SourceImportError, import_local_source
+from forge.config import ForgeSettings
+from forge.domain.decisions import (
     ChoiceLetter,
     DecisionAttempt,
     DecisionPrompt,
     submit_decision,
 )
-from forge.application.orchestrator import OrchestrationView
-from forge.application.runtime import orchestrator_context
-from forge.application.source_ingestion import SourceImportError, import_local_source
-from forge.config import ForgeSettings
 from forge.domain.investigation import DepthMode
-from forge.gateways.model import ModelReceipt
+from forge.domain.model_calls import ModelReceipt
 from forge.persistence.metadata import (
     ApprovalBatch,
     ExecutionMode,

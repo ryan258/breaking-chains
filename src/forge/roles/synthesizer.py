@@ -11,7 +11,8 @@ from forge.application.source_ingestion import (
     source_messages_for_record,
 )
 from forge.domain.epistemics import ExploratoryItem, ExploratoryType
-from forge.gateways.model import ModelMessage, ModelRequest, ModelRole
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord
 
 SYNTHESIZER_PROMPT_VERSION = "synthesizer-v1"

@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from forge.application.decisions import ChoiceLetter, DecisionKind
+from forge.domain.decisions import ChoiceLetter, DecisionKind
 from forge.domain.epistemics import (
     DerivedClaim,
     EpistemicItem,

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from forge.application.orchestrator import SpecialistContribution, _decision_prompt
+from forge.application.orchestrator import SpecialistContribution, checkpoint_decision_prompt
 from forge.application.source_ingestion import (
     SourceImportError,
     import_local_source,
@@ -22,7 +22,7 @@ from forge.domain.epistemics import (
     format_source_span,
 )
 from forge.domain.investigation import DEPTH_POLICIES, WorkflowStage
-from forge.gateways.model import ModelRole
+from forge.domain.model_calls import ModelRole
 from forge.persistence.metadata import (
     ActionProposal,
     ChallengeDisposition,
@@ -56,7 +56,7 @@ class DeterministicSpecialistRunner:
         )
         if role is ModelRole.LEAD:
             return SpecialistContribution(
-                decision_prompt=_decision_prompt(record, WorkflowStage.FOCUS_CHECKPOINT)
+                decision_prompt=checkpoint_decision_prompt(record, WorkflowStage.FOCUS_CHECKPOINT)
             )
         if role is ModelRole.RESEARCHER:
             source_evidence = _anchored_preview_evidence(record, cycle=cycle, confidence=confidence)

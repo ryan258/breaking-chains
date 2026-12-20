@@ -16,13 +16,8 @@ from jsonschema.exceptions import SchemaError, ValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 
-from forge.gateways.model import (
-    FailureKind,
-    ModelReceipt,
-    ModelRequest,
-    ModelResult,
-    ModelUsage,
-)
+from forge.domain.model_calls import ModelReceipt, ModelUsage
+from forge.gateways.model import FailureKind, ModelRequest, ModelResult
 from forge.observability.trace import TraceWriter
 
 try:  # pragma: no cover - packaging metadata is absent in a plain source tree

@@ -7,17 +7,6 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from forge.application.budgets import ApprovalScope, live_approval_scope
-from forge.application.decisions import (
-    ChoiceLetter,
-    DecisionKind,
-    DecisionPrompt,
-    depth_mode_prompt,
-    experiment_result_prompt,
-    local_continuation_prompt,
-    parse_custom_depth,
-    pause_resume_prompt,
-    submit_decision,
-)
 from forge.application.orchestrator import decision_revision
 from forge.application.runtime import budget_policy, filter_records, projection, repository
 from forge.application.source_ingestion import (
@@ -30,6 +19,17 @@ from forge.config import (
     ForgeSettings,
     load_settings,
     safe_configuration_summary,
+)
+from forge.domain.decisions import (
+    ChoiceLetter,
+    DecisionKind,
+    DecisionPrompt,
+    depth_mode_prompt,
+    experiment_result_prompt,
+    local_continuation_prompt,
+    parse_custom_depth,
+    pause_resume_prompt,
+    submit_decision,
 )
 from forge.domain.epistemics import (
     Evidence,

@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from forge.application.decisions import DecisionKind
+from forge.domain.decisions import DecisionKind
 from forge.domain.epistemics import (
     DerivedClaim,
     Evidence,
