@@ -18,6 +18,7 @@ forge = "forge.cli:app"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.0",
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
@@ -43,3 +44,37 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["B", "E", "F", "I", "SIM", "UP"]
+
+# Walls (ryan-architecture skill). Run: uv run lint-imports
+[tool.importlinter]
+root_packages = ["forge"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core never imports adapters (ui, cli)"
+type = "forbidden"
+source_modules = ["forge.domain", "forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports"]
+forbidden_modules = ["forge.ui", "forge.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Core never imports UI frameworks (streamlit, typer)"
+type = "forbidden"
+source_modules = ["forge.domain", "forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports"]
+forbidden_modules = ["streamlit", "typer"]
+
+[[tool.importlinter.contracts]]
+name = "Domain is pure (imports no other forge layer)"
+type = "forbidden"
+source_modules = ["forge.domain"]
+forbidden_modules = ["forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports", "forge.ui", "forge.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Infrastructure never imports application (gateways, persistence)"
+type = "forbidden"
+source_modules = ["forge.gateways", "forge.persistence"]
+forbidden_modules = ["forge.application", "forge.roles"]
+
+[[tool.importlinter.contracts]]
+name = "Gateways and persistence stay independent"
+type = "independence"
+modules = ["forge.gateways", "forge.persistence"]
