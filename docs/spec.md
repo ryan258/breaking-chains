@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved living Phase 1 specification. Implementation is in progress; behavioral changes must be reflected here before they are built.
+Version 1.0 delivered and verified; Milestone 2 is underway. For the authoritative statement of current implemented behavior, see [the capability matrix](./capabilities.md). Behavioral changes must be reflected here and in `docs/capabilities.md` before they are built.
 
 ## Objective
 

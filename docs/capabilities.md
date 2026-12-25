@@ -1,6 +1,6 @@
 # Capability matrix
 
-Current as of 2026-09-18 (revised after second review), against the source in this repository. This is the one
+Current as of 2026-12-24, against the source in this repository. This is the one
 place that states what Forge does today. Where another document promises more
 than a row here, this file wins.
 
@@ -80,8 +80,8 @@ that no test or measured run currently demonstrates.
 
 | Capability | State |
 | --- | --- |
-| Markdown and plain text: full portable archive, includes local paths and history | Implemented |
-| HTML and children's HTML: shareable report, no local paths, receipts, or raw record | Implemented |
+| Markdown and plain text: full portable archive, includes local paths and history | Implemented (CLI `forge export` and Streamlit) |
+| HTML and children's HTML: shareable report, no local paths, receipts, or raw record | Implemented (CLI `forge export` and Streamlit) |
 | A supplied source appears in shareable reports as a numbered label, never a path | Implemented |
 | Path-shaped provenance, locator, and source-reference values are withheld from shareable reports | Implemented |
 | HTML report includes the complete action and every provenance field | Implemented |

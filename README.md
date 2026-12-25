@@ -50,6 +50,7 @@ uv run forge investigate --seed "What follows from these notes?" --source ./note
 uv run forge investigate --seed "What should we test next?" --prior inv_example
 uv run forge resume inv_example
 uv run forge record-result inv_example --observation "Measured cooling rate dropped by only 12%."
+uv run forge export inv_example --format html
 uv run forge list
 ```
 
@@ -74,7 +75,8 @@ uploads to 1 MB. Do not expose this version-one interface on a LAN or public hos
 has no authentication, deployment, or multi-user behavior. In Streamlit, an integrated source citation
 highlight reader displays verified source spans, and an A–E experiment result recorder logs empirical outcomes.
 
-Saved investigations can be downloaded from Streamlit as Markdown, HTML, HTML for kids, or plain text. Markdown
+Saved investigations can be exported via `uv run forge export <id> --format html|kids_html|text|markdown`
+or downloaded from Streamlit as Markdown, HTML, HTML for kids, or plain text. Markdown
 remains the canonical local record used for resume and index rebuild; HTML, HTML for kids, and text downloads are
 derived exports for reading and sharing.
 
@@ -141,6 +143,7 @@ The deterministic gate requires no valid provider credential:
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+uv run lint-imports
 uv run python scripts/verify_acceptance.py
 ```
 

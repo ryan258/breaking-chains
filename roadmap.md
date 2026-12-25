@@ -11,7 +11,7 @@ For the authoritative matrix of what the system does today, consult [the capabil
 All core requirements from the [technical specification](docs/spec.md) and [implementation plan](docs/implementation-plan.md) are complete and validated across 18 automated acceptance gates.
 
 ### Core Architecture & Execution
-- **Dual Interface Parity:** Uniform domain orchestrator powering both the interactive terminal CLI (`forge investigate`, `forge resume`) and the local Streamlit graphical interface.
+- **Dual Interface Parity:** Uniform domain orchestrator powering both the interactive terminal CLI (`forge investigate`, `forge resume`, `forge record-result`, `forge export`) and the local Streamlit graphical interface, enforced by 7 `import-linter` architectural walls in the acceptance gate.
 - **Strict A–E Decision Protocol:** Single-letter decision contract enforced uniformly across mode selection, live run authorization, source consent, checkpoint approvals, pause/resume, and recovery. In Streamlit, open custom-answer editors are isolated so selecting standard A–D options ignores unsubmitted drafts.
 - **Deterministic Preview Mode:** Synthetic offline execution mode enabling end-to-end testing, training, and UI verification without API credentials or network access.
 - **Dynamic Depth Policies:**
