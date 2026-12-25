@@ -388,7 +388,7 @@ def parse_record(text: str) -> InvestigationRecord:
 
 def _epistemic_lines(
     items: Iterable[EpistemicItem],
-    superseded: frozenset[str] = frozenset(),
+    superseded: frozenset[str],
 ) -> list[str]:
     lines: list[str] = []
     for item in items:

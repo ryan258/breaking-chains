@@ -35,25 +35,6 @@ _RETRYABLE_FAILURES = frozenset(
 )
 
 
-class LiveSpecialistRunError(SpecialistExecutionError):
-    """A sanitized provider failure with its durable call receipt."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        failure_kind: FailureKind,
-        receipt: ModelReceipt,
-        prior_receipts: tuple[ModelReceipt, ...] = (),
-    ) -> None:
-        super().__init__(
-            message,
-            failure_kind=failure_kind,
-            receipt=receipt,
-            prior_receipts=prior_receipts,
-        )
-
-
 class LiveSpecialistRunner:
     """Execute one configured role only after approval and hard-budget checks."""
 
@@ -81,7 +62,7 @@ class LiveSpecialistRunner:
         budget, calls_used_in_current_batch = self._batch_allowance(record)
         # One silent retry per stage: a single flaky call should not cost the
         # user a recovery question, but every attempt stays budgeted on record.
-        last_error: LiveSpecialistRunError | None = None
+        last_error: SpecialistExecutionError | None = None
         failed_receipts: tuple[ModelReceipt, ...] = ()
         for attempt_offset in range(2):
             try:
@@ -102,7 +83,7 @@ class LiveSpecialistRunner:
             result = await self._gateway.complete(request)
             if not result.is_success:
                 assert result.failure_kind is not None
-                last_error = LiveSpecialistRunError(
+                last_error = SpecialistExecutionError(
                     result.failure_message or "Live specialist call failed",
                     failure_kind=result.failure_kind,
                     receipt=result.receipt,
@@ -119,7 +100,7 @@ class LiveSpecialistRunner:
             try:
                 contribution = self._parse_contribution(role, result.output, record, result.receipt)
             except (ValidationError, ValueError) as error:
-                last_error = LiveSpecialistRunError(
+                last_error = SpecialistExecutionError(
                     f"Model provider {role.value} output failed validation.",
                     failure_kind=FailureKind.MALFORMED_OUTPUT,
                     receipt=result.receipt,
@@ -233,4 +214,4 @@ class LiveSpecialistRunner:
         )
 
 
-__all__ = ["LiveSpecialistRunError", "LiveSpecialistRunner"]
+__all__ = ["LiveSpecialistRunner"]

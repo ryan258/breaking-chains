@@ -314,18 +314,6 @@ _REPORT_CSS = """
     .method-stats strong { display: block; color: var(--navy); font: 600 32px/1 Georgia, serif; }
     .method-stats span { color: var(--muted); font-size: 11px; text-transform: uppercase; }
     .empty-state { margin: 22px 0; color: var(--muted); font-style: italic; }
-    .canonical-appendix { border-bottom: 1px solid var(--line); padding: 32px 72px; }
-    .appendix-title { margin: 0 0 12px; color: var(--navy); font-size: 18px; }
-    .canonical-appendix pre {
-      max-height: 640px;
-      overflow: auto;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      background: #101820;
-      color: #dfe8ee;
-      padding: 24px;
-      font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
     footer {
       display: flex;
       justify-content: space-between;
@@ -339,8 +327,6 @@ _REPORT_CSS = """
       .report-shell { width: 100%; margin: 0; box-shadow: none; }
       .report-cover { min-height: 250mm; break-after: page; }
       .executive-summary, .report-section { padding: 12mm 10mm; }
-      .canonical-appendix { break-before: page; }
-      .canonical-appendix pre { max-height: none; }
       a { color: inherit; }
     }
     @media (max-width: 760px) {
@@ -358,7 +344,7 @@ _REPORT_CSS = """
       .recommendation-grid, .item-list, .challenge-grid { grid-template-columns: 1fr; }
       .analysis-group > header { grid-template-columns: 1fr; gap: 6px; }
       .method-stats { grid-template-columns: 1fr 1fr; }
-      .canonical-appendix, footer { padding: 28px 24px; }
+      footer { padding: 28px 24px; }
     }
 """
 
@@ -576,8 +562,8 @@ def _item_group(
     title: str,
     items: Sequence[EpistemicItem],
     description: str,
-    superseded: frozenset[str] = frozenset(),
-    labels: dict[str, str] | None = None,
+    superseded: frozenset[str],
+    labels: dict[str, str],
 ) -> str:
     cards = "".join(_item_card(item, superseded, labels) for item in items)
     if not cards:
@@ -596,10 +582,9 @@ def _id_links(ids: Sequence[str]) -> str:
 
 def _item_card(
     item: EpistemicItem,
-    superseded: frozenset[str] = frozenset(),
-    labels: dict[str, str] | None = None,
+    superseded: frozenset[str],
+    labels: dict[str, str],
 ) -> str:
-    labels = labels or {}
     confidence = item.uncertainty.level.value
     subtype = item.category
     details: list[str] = []
@@ -899,17 +884,6 @@ _KIDS_CSS = """
     .kid-questions { margin: 8px 0 0; padding-left: 22px; }
     .kid-questions li { padding: 4px 0; }
     .kid-empty { font-style: italic; }
-    .kid-grownups pre {
-      max-height: 480px;
-      overflow: auto;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      background: var(--sky);
-      border: 2px solid var(--edge);
-      border-radius: 12px;
-      padding: 14px;
-      font: 11px/1.5 ui-monospace, Menlo, monospace;
-    }
     footer { margin: 22px 0; text-align: center; font-size: 14px; }
     @page { size: A4; margin: 14mm; }
     @media print {
@@ -917,7 +891,6 @@ _KIDS_CSS = """
       .kid-shell { width: 100%; margin: 0; }
       .kid-section, .kid-cover { box-shadow: none; }
       .kid-grownups { break-before: page; }
-      .kid-grownups pre { max-height: none; }
     }
     @media (max-width: 640px) {
       .kid-cards, .kid-experiment-grid { grid-template-columns: 1fr; }
@@ -948,10 +921,9 @@ def _kid_section(title: str, body: str, class_name: str = "") -> str:
 
 def _kid_card(
     item: EpistemicItem,
-    superseded: frozenset[str] = frozenset(),
-    labels: dict[str, str] | None = None,
+    superseded: frozenset[str],
+    labels: dict[str, str],
 ) -> str:
-    labels = labels or {}
     level = item.uncertainty.level
     extra = ""
     kind_badge = ""
@@ -990,8 +962,8 @@ def _kid_group(
     title: str,
     description: str,
     items: Sequence[EpistemicItem],
-    superseded: frozenset[str] = frozenset(),
-    labels: dict[str, str] | None = None,
+    superseded: frozenset[str],
+    labels: dict[str, str],
 ) -> str:
     cards = "".join(_kid_card(item, superseded, labels) for item in items) or (
         '<p class="kid-empty">Nothing pinned here yet.</p>'

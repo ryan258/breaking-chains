@@ -9,8 +9,12 @@ from forge.application.budgets import (
     DepthBudget,
     live_run_confirmation_prompt,
 )
-from forge.application.orchestrator import InvestigationOrchestrator, _recovery_prompt
-from forge.application.specialists import LiveSpecialistRunError, LiveSpecialistRunner
+from forge.application.orchestrator import (
+    InvestigationOrchestrator,
+    SpecialistExecutionError,
+    _recovery_prompt,
+)
+from forge.application.specialists import LiveSpecialistRunner
 from forge.domain.decisions import DecisionKind, submit_decision
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
 from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
@@ -165,7 +169,7 @@ async def test_early_pause_does_not_bank_unused_calls_for_a_later_batch() -> Non
         )
 
     failing.complete = always_fail
-    with pytest.raises(LiveSpecialistRunError):
+    with pytest.raises(SpecialistExecutionError):
         await runner(failing).run(ModelRole.RESEARCHER, partly_used)
 
     assert len(failing.requests) == 2
@@ -306,7 +310,7 @@ async def test_recoverable_provider_failures_expose_sanitized_failure_and_receip
                 receipt=receipt(request.role),
             )
 
-    with pytest.raises(LiveSpecialistRunError, match="did not complete") as failure:
+    with pytest.raises(SpecialistExecutionError, match="did not complete") as failure:
         await runner(FailingGateway()).run(ModelRole.RESEARCHER, approved_record())
 
     assert failure.value.failure_kind is failure_kind
@@ -333,7 +337,7 @@ async def test_semantically_invalid_provider_output_becomes_a_recoverable_failur
     )
 
     with pytest.raises(
-        LiveSpecialistRunError,
+        SpecialistExecutionError,
         match="connection_finder output failed validation",
     ) as failure:
         await runner(gateway).run(ModelRole.CONNECTION_FINDER, approved_record())
@@ -401,7 +405,7 @@ async def test_invalid_request_is_not_retried_silently() -> None:
 
     gateway = InvalidRequestGateway()
 
-    with pytest.raises(LiveSpecialistRunError, match="incompatible") as failure:
+    with pytest.raises(SpecialistExecutionError, match="incompatible") as failure:
         await runner(gateway).run(ModelRole.LEAD, approved_record())
 
     assert gateway.calls == 1
@@ -426,7 +430,7 @@ async def test_retry_is_skipped_when_the_batch_has_no_remaining_call() -> None:
     gateway = FlakyGateway(LEAD_OUTPUT, failures=1)
     nearly_exhausted = approved_record(receipts=tuple(receipt() for _ in range(5)))
 
-    with pytest.raises(LiveSpecialistRunError, match="timed out") as failure:
+    with pytest.raises(SpecialistExecutionError, match="timed out") as failure:
         await runner(gateway).run(ModelRole.LEAD, nearly_exhausted)
 
     assert gateway.calls == 1
