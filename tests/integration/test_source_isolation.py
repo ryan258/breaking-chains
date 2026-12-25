@@ -3,11 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from forge.application.source_ingestion import (
-    SourceIntegrityError,
-    import_local_source,
-    source_messages_for_record,
-)
 from forge.domain.decisions import (
     ChoiceLetter,
     DecisionAttempt,
@@ -25,6 +20,11 @@ from forge.domain.epistemics import (
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
 from forge.persistence.metadata import InvestigationRecord
 from forge.roles.connection_finder import build_connection_request
+from forge.source_ingestion import (
+    SourceIntegrityError,
+    import_local_source,
+    source_messages_for_record,
+)
 
 
 def record_for_source(source, *, approved: bool) -> InvestigationRecord:

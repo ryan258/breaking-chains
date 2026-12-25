@@ -100,6 +100,7 @@ def main() -> int:
             )
         _run([sys.executable, "-m", "ruff", "check", "."])
         _run([sys.executable, "-m", "ruff", "format", "--check", "."])
+        _run([str(Path(sys.executable).with_name("lint-imports"))])
 
     # A structural audit checks that documents, files, and markers are where they
     # should be. Only an executed run is evidence that anything passes.

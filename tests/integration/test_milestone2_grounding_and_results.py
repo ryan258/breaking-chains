@@ -5,11 +5,6 @@ import pytest
 
 from forge.application.orchestrator import InvestigationOrchestrator
 from forge.application.preview_runner import DeterministicSpecialistRunner
-from forge.application.source_ingestion import (
-    import_local_source,
-    render_highlighted_source,
-    resolve_source_span,
-)
 from forge.domain.epistemics import (
     ConfidenceLevel,
     Evidence,
@@ -28,6 +23,11 @@ from forge.persistence.markdown import (
 )
 from forge.persistence.sqlite import SQLiteProjection, rebuild_projection
 from forge.persistence.unit_of_work import InvestigationUnitOfWork
+from forge.source_ingestion import (
+    import_local_source,
+    render_highlighted_source,
+    resolve_source_span,
+)
 
 
 def make_runtime(tmp_path: Path):

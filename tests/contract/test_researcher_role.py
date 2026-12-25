@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from forge.application.source_ingestion import import_local_source
 from forge.domain.epistemics import (
     DerivedClaim,
     Evidence,
@@ -20,6 +19,7 @@ from forge.roles.researcher import (
     build_researcher_request,
     parse_researcher_output,
 )
+from forge.source_ingestion import import_local_source
 
 
 def record() -> InvestigationRecord:

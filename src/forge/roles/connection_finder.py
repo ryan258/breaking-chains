@@ -3,18 +3,18 @@
 import json
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from forge.application.source_ingestion import (
-    model_visible_epistemic_items,
-    reasoning_context,
-    source_messages_for_record,
-)
 from forge.domain.epistemics import ExploratoryItem, ExploratoryType
 from forge.domain.identifiers import EpistemicItemId
 from forge.domain.model_calls import ModelRole
 from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord
+from forge.source_ingestion import (
+    model_visible_epistemic_items,
+    reasoning_context,
+    source_messages_for_record,
+)
 
 CONNECTION_PROMPT_VERSION = "connection-finder-v1"
 
@@ -32,15 +32,6 @@ class ConnectionRoleOutput(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connections: tuple[ConnectionProposal, ...] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def require_connections_with_basis(self) -> "ConnectionRoleOutput":
-        if any(
-            item.exploratory_type is not ExploratoryType.CONNECTION or not item.based_on
-            for item in self.connections
-        ):
-            raise ValueError("connection outputs must be connections with an explicit basis")
-        return self
 
 
 def build_connection_request(

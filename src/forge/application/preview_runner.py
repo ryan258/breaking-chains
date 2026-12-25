@@ -3,11 +3,6 @@
 from pathlib import Path
 
 from forge.application.orchestrator import SpecialistContribution, checkpoint_decision_prompt
-from forge.application.source_ingestion import (
-    SourceImportError,
-    import_local_source,
-    resolve_source_span,
-)
 from forge.domain.epistemics import (
     Confidence,
     ConfidenceLevel,
@@ -28,6 +23,11 @@ from forge.persistence.metadata import (
     ChallengeDisposition,
     InvestigationRecord,
     SkepticalChallenge,
+)
+from forge.source_ingestion import (
+    SourceImportError,
+    import_local_source,
+    resolve_source_span,
 )
 
 _PREVIEW_NOTE = "Synthetic preview output. No model produced it and it is not a finding."

@@ -5,15 +5,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from forge.application.source_ingestion import (
-    model_visible_epistemic_items,
-    reasoning_context,
-    source_messages_for_record,
-)
 from forge.domain.epistemics import ExploratoryItem, ExploratoryType
 from forge.domain.model_calls import ModelRole
 from forge.gateways.model import ModelMessage, ModelRequest
 from forge.persistence.metadata import InvestigationRecord
+from forge.source_ingestion import (
+    model_visible_epistemic_items,
+    reasoning_context,
+    source_messages_for_record,
+)
 
 SYNTHESIZER_PROMPT_VERSION = "synthesizer-v1"
 

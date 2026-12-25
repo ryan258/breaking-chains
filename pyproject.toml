@@ -53,20 +53,20 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Core never imports adapters (ui, cli)"
 type = "forbidden"
-source_modules = ["forge.domain", "forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports"]
+source_modules = ["forge.domain", "forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports", "forge.source_ingestion", "forge.view_models"]
 forbidden_modules = ["forge.ui", "forge.cli"]
 
 [[tool.importlinter.contracts]]
 name = "Core never imports UI frameworks (streamlit, typer)"
 type = "forbidden"
-source_modules = ["forge.domain", "forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports"]
+source_modules = ["forge.domain", "forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports", "forge.source_ingestion", "forge.view_models"]
 forbidden_modules = ["streamlit", "typer"]
 
 [[tool.importlinter.contracts]]
 name = "Domain is pure (imports no other forge layer)"
 type = "forbidden"
 source_modules = ["forge.domain"]
-forbidden_modules = ["forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports", "forge.ui", "forge.cli"]
+forbidden_modules = ["forge.application", "forge.gateways", "forge.persistence", "forge.roles", "forge.observability", "forge.config", "forge.exports", "forge.source_ingestion", "forge.view_models", "forge.ui", "forge.cli"]
 
 [[tool.importlinter.contracts]]
 name = "Infrastructure never imports application (gateways, persistence)"
@@ -78,3 +78,14 @@ forbidden_modules = ["forge.application", "forge.roles"]
 name = "Gateways and persistence stay independent"
 type = "independence"
 modules = ["forge.gateways", "forge.persistence"]
+
+[[tool.importlinter.contracts]]
+name = "Roles never import application"
+type = "forbidden"
+source_modules = ["forge.roles"]
+forbidden_modules = ["forge.application"]
+
+[[tool.importlinter.contracts]]
+name = "CLI and UI adapters stay independent"
+type = "independence"
+modules = ["forge.cli", "forge.ui"]

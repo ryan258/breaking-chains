@@ -12,10 +12,13 @@ import pytest
 from pydantic import ValidationError
 
 from forge.application.budgets import BudgetPolicy, DepthBudget, live_run_confirmation_prompt
-from forge.application.orchestrator import InvestigationOrchestrator, SpecialistContribution
+from forge.application.orchestrator import (
+    InvestigationOrchestrator,
+    SpecialistContribution,
+    SpecialistExecutionError,
+)
 from forge.application.preview_runner import DeterministicSpecialistRunner
-from forge.application.source_ingestion import reasoning_context
-from forge.application.specialists import LiveSpecialistRunError, LiveSpecialistRunner
+from forge.application.specialists import LiveSpecialistRunner
 from forge.domain.decisions import (
     ChoiceLetter,
     DecisionKind,
@@ -57,7 +60,8 @@ from forge.persistence.sqlite import ProjectionUnavailable, SQLiteProjection, re
 from forge.persistence.unit_of_work import InvestigationUnitOfWork
 from forge.roles.researcher import build_researcher_request, parse_researcher_output
 from forge.roles.synthesizer import build_synthesizer_request
-from forge.ui.view_models import checkpoint_review
+from forge.source_ingestion import reasoning_context
+from forge.view_models import checkpoint_review
 
 STARTED = datetime(2026, 9, 18, 12, 0, tzinfo=UTC)
 
@@ -558,7 +562,7 @@ def test_only_retryable_failures_spend_a_second_call(
         budgets=BudgetPolicy(quick=budget, standard=budget, deep=budget),
     )
 
-    with pytest.raises(LiveSpecialistRunError):
+    with pytest.raises(SpecialistExecutionError):
         asyncio.run(runner.run(ModelRole.RESEARCHER, record))
 
     assert gateway.calls == expected_calls

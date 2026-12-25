@@ -9,11 +9,6 @@ import streamlit.components.v1 as components
 from forge.application.budgets import ApprovalScope, live_approval_scope
 from forge.application.orchestrator import decision_revision
 from forge.application.runtime import budget_policy, filter_records, projection, repository
-from forge.application.source_ingestion import (
-    SourceImportError,
-    import_local_source,
-    render_highlighted_source,
-)
 from forge.config import (
     ConfigurationError,
     ForgeSettings,
@@ -39,7 +34,13 @@ from forge.domain.epistemics import (
 )
 from forge.domain.investigation import DepthMode, WorkflowStage, WorkflowStatus
 from forge.exports import ExportFormat, export_record
+from forge.persistence.markdown import progress_summary
 from forge.persistence.metadata import ExecutionMode, InvestigationRecord
+from forge.source_ingestion import (
+    SourceImportError,
+    import_local_source,
+    render_highlighted_source,
+)
 from forge.ui.services import (
     cache_uploaded_source,
     confirm_and_resume_live,
@@ -51,13 +52,12 @@ from forge.ui.services import (
     start_investigation,
     submit_record_decision,
 )
-from forge.ui.view_models import (
+from forge.view_models import (
     checkpoint_review,
     completed_stage_labels,
     markdown_heading_text,
     markdown_inline_text,
     review_sections,
-    status_label,
 )
 
 st.set_page_config(page_title="First-Principles Forge", page_icon="⚒", layout="wide")
@@ -501,7 +501,7 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
         st.header("Case file")
         st.markdown(f"### {markdown_heading_text(record.seed)}")
         st.markdown(
-            f"**Progress:** {status_label(record)} · **Depth:** "
+            f"**Progress:** {progress_summary(record)} · **Depth:** "
             f"`{record.workflow.depth.value}` · **Execution:** "
             f"`{record.execution_mode.value}`"
         )
@@ -514,7 +514,7 @@ def _render_record(settings: ForgeSettings, record: InvestigationRecord) -> None
             and record.pending_decision is None
         )
         with st.status(
-            status_label(record),
+            progress_summary(record),
             state="complete" if finished else ("running" if running else "error"),
         ):
             st.write(

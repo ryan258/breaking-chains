@@ -12,7 +12,7 @@ from forge.domain.model_calls import ModelReceipt, ModelRole, ModelUsage
 from forge.gateways.model import FailureKind
 from forge.persistence.markdown import MarkdownInvestigationRepository
 from forge.persistence.metadata import InvestigationRecord
-from forge.ui.view_models import markdown_heading_text
+from forge.view_models import markdown_heading_text
 
 
 @pytest.fixture

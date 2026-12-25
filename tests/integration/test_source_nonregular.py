@@ -17,7 +17,7 @@ def test_named_pipe_is_rejected_without_waiting_for_a_writer(tmp_path: Path) -> 
     code = """
 import sys
 sys.path.insert(0, sys.argv[1])
-from forge.application.source_ingestion import SourceImportError, import_local_source
+from forge.source_ingestion import SourceImportError, import_local_source
 try:
     import_local_source(__import__("pathlib").Path(sys.argv[2]))
 except SourceImportError as error:

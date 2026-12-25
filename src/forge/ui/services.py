@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from forge.application.orchestrator import OrchestrationView
 from forge.application.runtime import orchestrator_context
-from forge.application.source_ingestion import SourceImportError, import_local_source
 from forge.config import ForgeSettings
 from forge.domain.decisions import (
     ChoiceLetter,
@@ -25,6 +24,7 @@ from forge.persistence.metadata import (
     InvestigationRecord,
     LocalSourceReference,
 )
+from forge.source_ingestion import SourceImportError, import_local_source
 
 _MAX_QUARANTINE_ARTIFACT_BYTES = 1_000_000
 

@@ -330,3 +330,35 @@ def test_record_result_cli_logs_outcome_with_single_letter_choice_and_updates_hy
     assert record.active_hypotheses[0].uncertainty.level.value == "low"
     assert record.epistemic_items[-1].id == "epi_experiment_result_1"
     assert record.epistemic_items[-1].verification.value == "user_attested"
+
+
+def test_export_command_writes_shareable_html_and_text(cli_environment: Path) -> None:
+    started = runner.invoke(
+        app,
+        ["investigate", "--seed", "Why do bearings wear unevenly?"],
+        input="A\nD\nA\nA\nA\n",
+    )
+    assert started.exit_code == 0, started.output
+    match = re.search(r"inv_[0-9a-f]+", started.output)
+    assert match is not None
+    inv_id = match.group()
+
+    html_out = cli_environment / "report.html"
+    exported_html = runner.invoke(
+        app,
+        ["export", inv_id, "--format", "html", "--output", str(html_out)],
+    )
+    assert exported_html.exit_code == 0, exported_html.output
+    assert "HTML report (shareable)" in exported_html.output
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "Why do bearings wear unevenly?" in html_text
+    assert "## Machine-readable record" not in html_text
+
+    text_out = cli_environment / "archive.txt"
+    exported_text = runner.invoke(
+        app,
+        ["export", inv_id, "--format", "text", "--output", str(text_out)],
+    )
+    assert exported_text.exit_code == 0, exported_text.output
+    assert text_out.exists()
+    assert "Why do bearings wear unevenly?" in text_out.read_text(encoding="utf-8")

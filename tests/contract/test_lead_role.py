@@ -4,12 +4,12 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from forge.application.source_ingestion import import_local_source
 from forge.domain.decisions import ChoiceLetter, DecisionKind
 from forge.domain.investigation import DepthMode, InvestigationWorkflow
 from forge.domain.model_calls import ModelRole
 from forge.persistence.metadata import InvestigationRecord
 from forge.roles.lead import LEAD_PROMPT_VERSION, build_lead_request, parse_lead_output
+from forge.source_ingestion import import_local_source
 
 
 def record() -> InvestigationRecord:

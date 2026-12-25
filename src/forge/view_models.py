@@ -18,7 +18,6 @@ from forge.persistence.markdown import (
     CHALLENGE_LABELS,
     VERIFICATION_LABELS,
     key_findings,
-    progress_summary,
     replacement_state,
 )
 from forge.persistence.metadata import InvestigationRecord
@@ -200,12 +199,6 @@ def checkpoint_review(
     return tuple(section for section in sections if section.lines)
 
 
-def status_label(record: InvestigationRecord) -> str:
-    """One plain lifecycle phrase, not a raw workflow enum."""
-
-    return progress_summary(record)
-
-
 __all__ = [
     "ReviewSection",
     "action_lines",
@@ -214,5 +207,4 @@ __all__ = [
     "markdown_heading_text",
     "markdown_inline_text",
     "review_sections",
-    "status_label",
 ]

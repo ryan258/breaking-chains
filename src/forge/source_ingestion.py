@@ -49,17 +49,11 @@ class ImportedSource:
     content: str
 
 
-def import_local_source(
-    path: Path,
-    *,
-    max_bytes: int = _DEFAULT_MAX_SOURCE_BYTES,
-) -> ImportedSource:
+def import_local_source(path: Path) -> ImportedSource:
     """Read one regular UTF-8 text or Markdown file without following a final symlink."""
 
     if path.suffix.lower() not in _ALLOWED_SUFFIXES:
         raise SourceImportError("Only UTF-8 .txt and .md sources are supported.")
-    if max_bytes < 1:
-        raise ValueError("max_bytes must be positive")
 
     absolute_path = Path(os.path.abspath(path.expanduser()))
     # Reject FIFOs and other non-regular inputs without waiting for a writer.
@@ -72,10 +66,12 @@ def import_local_source(
         source_stat = os.fstat(descriptor)
         if not stat.S_ISREG(source_stat.st_mode):
             raise SourceImportError("Source must be a regular file.")
-        if source_stat.st_size > max_bytes:
-            raise SourceImportError(f"Source is larger than the {max_bytes}-byte limit.")
+        if source_stat.st_size > _DEFAULT_MAX_SOURCE_BYTES:
+            raise SourceImportError(
+                f"Source is larger than the {_DEFAULT_MAX_SOURCE_BYTES}-byte limit."
+            )
         chunks: list[bytes] = []
-        remaining = max_bytes + 1
+        remaining = _DEFAULT_MAX_SOURCE_BYTES + 1
         while remaining > 0:
             chunk = os.read(descriptor, min(65536, remaining))
             if not chunk:
@@ -86,8 +82,10 @@ def import_local_source(
     finally:
         os.close(descriptor)
 
-    if len(content_bytes) > max_bytes:
-        raise SourceImportError(f"Source is larger than the {max_bytes}-byte limit.")
+    if len(content_bytes) > _DEFAULT_MAX_SOURCE_BYTES:
+        raise SourceImportError(
+            f"Source is larger than the {_DEFAULT_MAX_SOURCE_BYTES}-byte limit."
+        )
     if b"\x00" in content_bytes:
         raise SourceImportError("Source must be UTF-8 text, not binary data.")
     try:
@@ -177,11 +175,7 @@ def render_highlighted_source(
     return "".join(parts)
 
 
-def source_messages_for_record(
-    record: InvestigationRecord,
-    *,
-    max_chars_per_source: int = _DEFAULT_MAX_SOURCE_CHARS_PER_CALL,
-) -> tuple[ModelMessage, ...]:
+def source_messages_for_record(record: InvestigationRecord) -> tuple[ModelMessage, ...]:
     """Load approved sources as clearly delimited, size-bounded user data."""
 
     recorded_approval = any(
@@ -199,12 +193,12 @@ def source_messages_for_record(
         if imported.reference.sha256 != reference.sha256:
             raise SourceIntegrityError("Local source changed since consent was recorded.")
         content = imported.content
-        truncated = len(content) > max_chars_per_source
+        truncated = len(content) > _DEFAULT_MAX_SOURCE_CHARS_PER_CALL
         payload = json.dumps(
             {
                 "path": reference.path,
                 "sha256": reference.sha256,
-                "content": content[:max_chars_per_source],
+                "content": content[:_DEFAULT_MAX_SOURCE_CHARS_PER_CALL],
                 "truncated": truncated,
                 "total_characters": len(content),
             },

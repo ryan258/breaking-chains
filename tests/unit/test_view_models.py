@@ -1,4 +1,4 @@
-from forge.ui.view_models import markdown_heading_text
+from forge.view_models import markdown_heading_text
 
 
 def test_markdown_heading_text_preserves_seed_text_without_interpreting_markup() -> None:

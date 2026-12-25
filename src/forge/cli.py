@@ -26,7 +26,6 @@ from forge.application.runtime import (
     repository,
     search_hits,
 )
-from forge.application.source_ingestion import SourceImportError, import_local_source
 from forge.config import (
     ConfigurationError,
     ForgeSettings,
@@ -45,10 +44,12 @@ from forge.domain.decisions import (
     submit_decision,
 )
 from forge.domain.investigation import DepthMode, WorkflowStatus
-from forge.persistence.markdown import RecordFormatError, render_record
+from forge.exports import ExportFormat, export_record
+from forge.persistence.markdown import RecordFormatError, progress_summary, render_record
 from forge.persistence.metadata import ApprovalBatch
 from forge.persistence.sqlite import rebuild_projection
-from forge.ui.view_models import checkpoint_review, status_label
+from forge.source_ingestion import SourceImportError, import_local_source
+from forge.view_models import checkpoint_review
 
 app = typer.Typer(add_completion=False, help="First-principles discovery forge.")
 
@@ -127,7 +128,7 @@ async def _drive(orchestrator: InvestigationOrchestrator, view: OrchestrationVie
         typer.echo(view.error)
 
     record = view.record
-    typer.echo(f"\n{record.id}: {status_label(record)}")
+    typer.echo(f"\n{record.id}: {progress_summary(record)}")
     if record.workflow.status is WorkflowStatus.PAUSED:
         typer.echo(f"Resume later with: forge resume {record.id}")
 
@@ -473,6 +474,33 @@ def show(investigation_id: str) -> None:
     text = render_record(record)
     report = text[: text.index("## Machine-readable record")].rstrip()
     Console().print(Markdown(report))
+
+
+@app.command()
+def export(
+    investigation_id: str,
+    export_format: Annotated[
+        ExportFormat,
+        typer.Option("--format", "-f", help="Export format: html, kids_html, text, or markdown."),
+    ] = ExportFormat.HTML,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Destination file path (defaults to artifact name)."),
+    ] = None,
+) -> None:
+    """Export a saved investigation as shareable HTML, kids HTML, text, or Markdown."""
+
+    settings = _settings()
+    try:
+        record = repository(settings).load(investigation_id)
+    except (FileNotFoundError, RecordFormatError):
+        typer.echo(f"No saved investigation named {investigation_id}.")
+        raise typer.Exit(1) from None
+    artifact = export_record(record, export_format)
+    destination = output if output is not None else Path(artifact.file_name)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(artifact.data)
+    typer.echo(f"Exported {export_format.label} to {destination}")
 
 
 @app.command("rebuild-index")

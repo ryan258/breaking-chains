@@ -4,14 +4,14 @@ import json
 
 from pydantic import BaseModel, ConfigDict
 
-from forge.application.source_ingestion import (
+from forge.domain.model_calls import ModelRole
+from forge.gateways.model import ModelMessage, ModelRequest
+from forge.persistence.metadata import InvestigationRecord, SkepticalChallenge
+from forge.source_ingestion import (
     model_visible_epistemic_items,
     reasoning_context,
     source_messages_for_record,
 )
-from forge.domain.model_calls import ModelRole
-from forge.gateways.model import ModelMessage, ModelRequest
-from forge.persistence.metadata import InvestigationRecord, SkepticalChallenge
 
 SKEPTIC_PROMPT_VERSION = "skeptic-v1"
 
