@@ -94,7 +94,8 @@ async def run() -> int:
         base_url=str(settings.openrouter_base_url),
         trace=trace,
         timeout_seconds=60,
-        max_retries=1,
+        # Keep the one-call approval honest: never fire an unapproved retry.
+        max_retries=0,
     ) as gateway:
         result = await gateway.complete(request)
 
